@@ -1,7 +1,7 @@
 # OpenCV kütüphanesini projeye dahil ediyoruz.
 import cv2
 
-# Yüz tanıma için haar cascade modelinin yüklüyoruz.
+# Yüz tanıma için haar cascade modelini yüklüyoruz.
 face_cascade = cv2.CascadeClassifier("haarcascadefrontalface.xml")
 
 # Kamerayı açıyoruz (0 = varsayılan kamera)
@@ -27,18 +27,16 @@ while True:
     )
 
     # Bulunan yüzlerin etrafına dikdörtgen çiz
-    for(x, y, w, h) in faces:
-        cv2.rectangle(
-            frame,
-            (x, y),
-            (x + w, y + h),
-            (255, 0, 0),
-            2
-    )
+    for (x, y, w, h) in faces:
+        cv2.rectangle(frame, (x, y), (x + w, y + h), (255, 0, 0), 2)
 
-# Görüntüyü ekranda göster
-cv2.imshow("Canli yuz Tespitti", frame)
+    # Görüntüyü ekranda göster
+    cv2.imshow("Canli Yuz Tespiti", frame)
 
-# Kaynakları Serbest bırak
+    # Q tuşuna basılırsa çık
+    if cv2.waitKey(1) & 0xFF == ord("q"):
+        break
+
+# Kaynakları serbest bırak
 camera.release()
 cv2.destroyAllWindows()
