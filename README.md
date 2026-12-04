@@ -30,11 +30,14 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 .
 ├── main.py
 ├── haarcascadefrontalface.xml
+├── ornek1.png
+├── requirements.txt
 ├── README.md
 ```
 
 * `main.py` : Ana Python uygulama dosyası
 * `haarcascadefrontalface.xml` : Eğitilmiş yüz tespit modeli
+* `ornek1.png` : Örnek çıktı görüntüsü
 * `README.md` : Proje dokümantasyonu
 
 ---
@@ -44,7 +47,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 ### 1️⃣ Gerekli Kütüphaneyi Yükle
 
 ```bash
-pip install opencv-python
+pip install -r requirements.txt
 ```
 
 ### 2️⃣ Haar Cascade Modelini İndir
