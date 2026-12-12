@@ -8,7 +8,9 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 
 ## 🚀 Özellikler
 
-* Gerçek zamanlı kamera görüntüsü
+* Gerçek zamanlı kamera görüntüsü veya video dosyası (`--source`)
+* Tek görüntü üzerinde tespit ve sonucu dosyaya kaydetme (`--image`, `--output`)
+* Ekranda yüz sayısı ve FPS gösterimi
 * Haar Cascade algoritması ile yüz tespiti
 * Aynı anda birden fazla yüz algılama
 * Düşük donanım gereksinimi
@@ -31,6 +33,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 ├── main.py
 ├── haarcascadefrontalface.xml
 ├── ornek1.png
+├── tests/test_main.py
 ├── requirements.txt
 ├── README.md
 ```
@@ -38,6 +41,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * `main.py` : Ana Python uygulama dosyası
 * `haarcascadefrontalface.xml` : Eğitilmiş yüz tespit modeli
 * `ornek1.png` : Örnek çıktı görüntüsü
+* `tests/test_main.py` : Kamera gerektirmeyen birim testleri
 * `README.md` : Proje dokümantasyonu
 
 ---
@@ -52,7 +56,7 @@ pip install -r requirements.txt
 
 ### 2️⃣ Haar Cascade Modelini İndir
 
-OpenCV’nin resmi Haar Cascade deposundan `haarcascadefrontalface.xml` dosyasını indirip, `main.py` ile **aynı klasöre** ekleyin.
+`haarcascadefrontalface.xml` repoda hazır gelir. Dosya bulunamazsa program OpenCV ile birlikte kurulan `haarcascade_frontalface_default.xml` modeline düşer; farklı bir model için `--cascade yol/model.xml` kullanın.
 
 ---
 
@@ -61,7 +65,17 @@ OpenCV’nin resmi Haar Cascade deposundan `haarcascadefrontalface.xml` dosyası
 Projeyi çalıştırmak için terminal veya komut satırında aşağıdaki komutu kullanın:
 
 ```bash
-python main.py
+python main.py                                        # varsayılan kamera (0)
+python main.py --source 1                             # farklı kamera
+python main.py --source video.mp4                     # video dosyası
+python main.py --image ornek1.png --output sonuc.png  # tek görüntü, sonucu kaydet
+python main.py --scale-factor 1.1 --min-neighbors 6   # tespit parametreleri
+```
+
+Testler (kamera gerekmez):
+
+```bash
+python -m pytest -q
 ```
 
 * Kamera otomatik olarak açılır
@@ -92,10 +106,8 @@ python main.py
 ## 🧪 Geliştirme Fikirleri
 
 * Göz ve gülümseme tespiti ekleme
-* FPS (Frame Per Second) hesaplama
 * Derin öğrenme (DNN / CNN) tabanlı yüz tespiti
 * Yüz tanıma (Face Recognition)
-* Video dosyası üzerinden yüz analizi
 
 ---
 
