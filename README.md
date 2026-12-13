@@ -12,6 +12,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * Tek görüntü üzerinde tespit ve sonucu dosyaya kaydetme (`--image`, `--output`)
 * Ekranda yüz sayısı ve FPS gösterimi
 * Haar Cascade algoritması ile yüz tespiti
+* Etiketli görüntülerde IoU tabanlı precision / recall / F1 değerlendirmesi (`evaluate.py`)
 * Aynı anda birden fazla yüz algılama
 * Düşük donanım gereksinimi
 * Anlaşılır ve düzenli kod yapısı
@@ -31,9 +32,10 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 ```
 .
 ├── main.py
+├── evaluate.py
 ├── haarcascadefrontalface.xml
 ├── ornek1.png
-├── tests/test_main.py
+├── tests/
 ├── requirements.txt
 ├── README.md
 ```
@@ -41,7 +43,8 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * `main.py` : Ana Python uygulama dosyası
 * `haarcascadefrontalface.xml` : Eğitilmiş yüz tespit modeli
 * `ornek1.png` : Örnek çıktı görüntüsü
-* `tests/test_main.py` : Kamera gerektirmeyen birim testleri
+* `evaluate.py` : Etiketli görüntülerde precision / recall / F1 ölçümü
+* `tests/` : Kamera gerektirmeyen birim testleri
 * `README.md` : Proje dokümantasyonu
 
 ---
@@ -71,6 +74,16 @@ python main.py --source video.mp4                     # video dosyası
 python main.py --image ornek1.png --output sonuc.png  # tek görüntü, sonucu kaydet
 python main.py --scale-factor 1.1 --min-neighbors 6   # tespit parametreleri
 ```
+
+Değerlendirme (etiketli görüntülerde precision / recall / F1):
+
+```bash
+python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --iou 0.5
+python evaluate.py --annotations etiketler.json --image-dir goruntuler/ \
+    --scale-factor 1.1 --min-neighbors 6 --output-json metrics.json
+```
+
+`etiketler.json` biçimi (kutular `x, y, w, h` piksel): `[{"file": "aile.jpg", "boxes": [[34, 50, 80, 80]]}]`. Bir tespit, eşleşmemiş bir etiketle IoU ≥ eşik ise doğru sayılır. Farklı `--scale-factor` / `--min-neighbors` değerlerini karşılaştırmak için kullanılabilir.
 
 Testler (kamera gerekmez):
 

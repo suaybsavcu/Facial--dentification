@@ -1,0 +1,63 @@
+"""evaluate.py için testler (IoU, eşleştirme, metrikler, uçtan uca çalıştırma)."""
+import json
+import os
+import sys
+
+import numpy as np
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from evaluate import evaluate, iou, load_annotations, match_boxes, summarize  # noqa: E402
+
+
+def test_iou_identical_disjoint_and_partial():
+    assert iou((0, 0, 10, 10), (0, 0, 10, 10)) == pytest.approx(1.0)
+    assert iou((0, 0, 10, 10), (20, 20, 5, 5)) == 0.0
+    # 5x10 kesişim / (100 + 100 - 50)
+    assert iou((0, 0, 10, 10), (5, 0, 10, 10)) == pytest.approx(50 / 150)
+
+
+def test_match_boxes_counts_tp_fp_fn():
+    gts = [(0, 0, 10, 10), (50, 50, 10, 10)]
+    preds = [(1, 1, 10, 10), (100, 100, 10, 10)]
+    assert match_boxes(preds, gts, iou_threshold=0.5) == (1, 1, 1)
+
+
+def test_each_ground_truth_matches_only_once():
+    gts = [(0, 0, 10, 10)]
+    preds = [(0, 0, 10, 10), (1, 0, 10, 10)]
+    assert match_boxes(preds, gts) == (1, 1, 0)
+
+
+def test_empty_inputs():
+    assert match_boxes([], [(0, 0, 10, 10)]) == (0, 0, 1)
+    assert match_boxes([(0, 0, 10, 10)], []) == (0, 1, 0)
+    assert summarize(0, 0, 0)["f1"] == 0.0
+
+
+def test_summarize_values():
+    m = summarize(tp=8, fp=2, fn=8)
+    assert m["precision"] == pytest.approx(0.8)
+    assert m["recall"] == pytest.approx(0.5)
+    assert m["f1"] == pytest.approx(2 * 0.8 * 0.5 / 1.3)
+
+
+def test_load_annotations_validates_format(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps([{"file": "a.jpg", "boxes": [[1, 2, 3]]}]), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_annotations(str(bad))
+
+
+def test_evaluate_on_blank_image_counts_missed_faces(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    import main
+
+    cv2.imwrite(str(tmp_path / "bos.png"), np.zeros((120, 120, 3), dtype=np.uint8))
+    annotations = [{"file": "bos.png", "boxes": [[10, 10, 40, 40]]}, {"file": "yok.png", "boxes": []}]
+    cascade = main.load_cascade(os.path.join(ROOT, main.DEFAULT_CASCADE))
+    metrics = evaluate(annotations, str(tmp_path), cascade)
+    assert (metrics["tp"], metrics["fp"], metrics["fn"]) == (0, 0, 1)
+    assert metrics["images"] == 1 and metrics["skipped"] == ["yok.png"]
