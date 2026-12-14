@@ -4,6 +4,7 @@ Kullanım:
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ \
         --scale-factor 1.1 --min-neighbors 6 --iou 0.5 --output-json metrics.json
+    python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep
 
 Etiket dosyası biçimi (kutular piksel cinsinden x, y, w, h):
     [{"file": "aile.jpg", "boxes": [[34, 50, 80, 80], [200, 48, 76, 76]]}, ...]
@@ -72,27 +73,66 @@ def load_annotations(path: str) -> List[dict]:
     return items
 
 
-def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: float = 0.5,
-             **detect_params) -> Dict[str, float]:
-    """Tüm görüntülerde tespit yapıp toplam precision / recall / F1 döndürür."""
+def load_images(annotations: List[dict], image_dir: str) -> Tuple[List[Tuple[object, List[Box]]], List[str]]:
+    """Etiketli görüntüleri bir kez okur. Döndürür: ([(frame, kutular), ...], okunamayanlar)."""
     import cv2
 
-    from main import detect_faces
-
-    tp = fp = fn = 0
-    skipped = []
+    loaded, skipped = [], []
     for item in annotations:
         frame = cv2.imread(str(Path(image_dir) / item["file"]))
         if frame is None:
             skipped.append(item["file"])
             continue
+        loaded.append((frame, [tuple(b) for b in item["boxes"]]))
+    return loaded, skipped
+
+
+def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_threshold: float = 0.5,
+                    **detect_params) -> Dict[str, float]:
+    """Önceden okunmuş görüntülerde tespit yapıp toplam metrikleri döndürür."""
+    from main import detect_faces
+
+    tp = fp = fn = 0
+    for frame, gts in loaded:
         preds = detect_faces(frame, cascade, **detect_params)
-        t, f, n = match_boxes(preds, [tuple(b) for b in item["boxes"]], iou_threshold)
+        t, f, n = match_boxes(preds, gts, iou_threshold)
         tp, fp, fn = tp + t, fp + f, fn + n
     result = summarize(tp, fp, fn)
-    result["images"] = len(annotations) - len(skipped)
+    result["images"] = len(loaded)
+    return result
+
+
+def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: float = 0.5,
+             **detect_params) -> Dict[str, float]:
+    """Tüm görüntülerde tespit yapıp toplam precision / recall / F1 döndürür."""
+    loaded, skipped = load_images(annotations, image_dir)
+    result = evaluate_loaded(loaded, cascade, iou_threshold, **detect_params)
     result["skipped"] = skipped
     return result
+
+
+def sweep(annotations: List[dict], image_dir: str, cascade, scale_factors: Sequence[float],
+          min_neighbors_list: Sequence[int], iou_threshold: float = 0.5) -> List[Dict[str, float]]:
+    """scaleFactor x minNeighbors ızgarasını dener; sonuçları F1'e göre (eşitlikte precision) sıralar.
+
+    Görüntüler yalnızca bir kez okunur. Not: aynı veride hem ayar yapıp hem rapor
+    vermek iyimser sonuç verir; seçilen ayarı ayrı bir test kümesinde doğrulayın.
+    """
+    for sf in scale_factors:
+        if sf <= 1.0:
+            raise ValueError(f"scale_factor 1.0'dan büyük olmalı, verilen: {sf}")
+    loaded, _ = load_images(annotations, image_dir)
+    results = []
+    for sf in scale_factors:
+        for mn in min_neighbors_list:
+            r = evaluate_loaded(loaded, cascade, iou_threshold, scale_factor=sf, min_neighbors=mn)
+            r.update(scale_factor=sf, min_neighbors=mn)
+            results.append(r)
+    return sorted(results, key=lambda r: (r["f1"], r["precision"]), reverse=True)
+
+
+def _parse_list(text: str, cast):
+    return [cast(v) for v in text.split(",") if v.strip()]
 
 
 def main() -> None:
@@ -104,9 +144,30 @@ def main() -> None:
     parser.add_argument("--min-neighbors", type=int, default=5)
     parser.add_argument("--iou", type=float, default=0.5, help="TP için IoU eşiği")
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
+    parser.add_argument("--sweep", action="store_true",
+                        help="--sweep-scale x --sweep-neighbors ızgarasını dene ve F1'e göre sırala")
+    parser.add_argument("--sweep-scale", default="1.05,1.1,1.2,1.3", help="Virgülle ayrılmış scaleFactor değerleri")
+    parser.add_argument("--sweep-neighbors", default="3,4,5,6,8", help="Virgülle ayrılmış minNeighbors değerleri")
     args = parser.parse_args()
 
     from main import load_cascade
+
+    if args.sweep:
+        results = sweep(
+            load_annotations(args.annotations), args.image_dir, load_cascade(args.cascade),
+            _parse_list(args.sweep_scale, float), _parse_list(args.sweep_neighbors, int), args.iou,
+        )
+        print(f"{'scale':>6} {'neigh':>6} {'prec':>6} {'rec':>6} {'f1':>6}")
+        for r in results:
+            print(f"{r['scale_factor']:>6.2f} {r['min_neighbors']:>6d} "
+                  f"{r['precision']:>6.3f} {r['recall']:>6.3f} {r['f1']:>6.3f}")
+        best = results[0]
+        print(f"En iyi: --scale-factor {best['scale_factor']} --min-neighbors {best['min_neighbors']} (F1={best['f1']:.3f})")
+        if args.output_json:
+            with open(args.output_json, "w", encoding="utf-8") as f:
+                json.dump(results, f, indent=2, ensure_ascii=False)
+            print(f"Kaydedildi: {args.output_json}")
+        return
 
     metrics = evaluate(
         load_annotations(args.annotations), args.image_dir, load_cascade(args.cascade),

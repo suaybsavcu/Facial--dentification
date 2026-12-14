@@ -61,3 +61,34 @@ def test_evaluate_on_blank_image_counts_missed_faces(tmp_path):
     metrics = evaluate(annotations, str(tmp_path), cascade)
     assert (metrics["tp"], metrics["fp"], metrics["fn"]) == (0, 0, 1)
     assert metrics["images"] == 1 and metrics["skipped"] == ["yok.png"]
+
+
+class _FakeCascade:
+    """minNeighbors >= 5 ise yüzü bulur; scaleFactor < 1.2 ise fazladan yanlış kutu ekler."""
+
+    def detectMultiScale(self, gray, scaleFactor, minNeighbors, minSize):
+        boxes = [(10, 10, 40, 40)] if minNeighbors >= 5 else []
+        if scaleFactor < 1.2:
+            boxes.append((70, 70, 30, 30))
+        return boxes
+
+
+def test_sweep_ranks_settings_by_f1(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    from evaluate import sweep
+
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((120, 120, 3), dtype=np.uint8))
+    annotations = [{"file": "a.png", "boxes": [[10, 10, 40, 40]]}]
+    results = sweep(annotations, str(tmp_path), _FakeCascade(), [1.1, 1.3], [3, 5])
+    assert len(results) == 4
+    best = results[0]
+    assert (best["scale_factor"], best["min_neighbors"]) == (1.3, 5)
+    assert best["f1"] == pytest.approx(1.0)
+    assert [r["f1"] for r in results] == sorted((r["f1"] for r in results), reverse=True)
+
+
+def test_sweep_rejects_invalid_scale_factor(tmp_path):
+    from evaluate import sweep
+
+    with pytest.raises(ValueError):
+        sweep([], str(tmp_path), _FakeCascade(), [1.0], [5])
