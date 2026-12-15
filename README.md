@@ -11,6 +11,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * Gerçek zamanlı kamera görüntüsü veya video dosyası (`--source`)
 * Tek görüntü üzerinde tespit ve sonucu dosyaya kaydetme (`--image`, `--output`)
 * Ekranda yüz sayısı ve FPS gösterimi
+* Yüzleri bulanıklaştırarak anonimleştirme (`--blur`), kamera/video ve tek görüntüde
 * Haar Cascade algoritması ile yüz tespiti
 * Etiketli görüntülerde IoU tabanlı precision / recall / F1 değerlendirmesi (`evaluate.py`)
 * `scaleFactor` × `minNeighbors` parametre taraması, F1'e göre sıralı tablo (`evaluate.py --sweep`)
@@ -74,6 +75,7 @@ python main.py --source 1                             # farklı kamera
 python main.py --source video.mp4                     # video dosyası
 python main.py --image ornek1.png --output sonuc.png  # tek görüntü, sonucu kaydet
 python main.py --scale-factor 1.1 --min-neighbors 6   # tespit parametreleri
+python main.py --image ornek1.png --blur --output anonim.png  # yüzleri bulanıklaştır
 ```
 
 Değerlendirme (etiketli görüntülerde precision / recall / F1):

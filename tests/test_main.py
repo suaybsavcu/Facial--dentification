@@ -51,3 +51,23 @@ def test_run_image_writes_output(cascade, tmp_path):
     out = tmp_path / "sonuc.png"
     n = main.run_image(os.path.join(ROOT, "ornek1.png"), cascade, str(out))
     assert n >= 1 and out.exists()
+
+
+def test_blur_faces_changes_only_face_region():
+    rng = np.random.default_rng(0)
+    frame = rng.integers(0, 256, size=(100, 120, 3), dtype=np.uint8)
+    original = frame.copy()
+    main.blur_faces(frame, [(20, 30, 40, 40)], kernel=10)  # çift kernel tek sayıya yuvarlanır
+    assert not np.array_equal(frame[30:70, 20:60], original[30:70, 20:60])
+    outside = np.ones(frame.shape[:2], dtype=bool)
+    outside[30:70, 20:60] = False
+    assert np.array_equal(frame[outside], original[outside])
+
+
+def test_blur_faces_clips_boxes_outside_image():
+    frame = np.full((50, 50, 3), 128, dtype=np.uint8)
+    frame[0:5, 0:5] = 255
+    main.blur_faces(frame, [(-10, -10, 20, 20), (60, 60, 10, 10)])  # ikinci kutu tamamen dışarıda
+    assert frame.shape == (50, 50, 3)
+    with pytest.raises(ValueError):
+        main.blur_faces(frame, [], kernel=0)

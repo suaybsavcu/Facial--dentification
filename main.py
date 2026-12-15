@@ -4,6 +4,7 @@ Kullanım:
     python main.py                          # varsayılan kamera
     python main.py --source video.mp4       # video dosyası
     python main.py --image ornek1.png --output sonuc.png   # tek görüntü
+    python main.py --blur                   # yüzleri bulanıklaştır (anonimleştirme)
 """
 import argparse
 import os
@@ -58,13 +59,40 @@ def draw_faces(frame: np.ndarray, faces: Sequence[Box], fps: Optional[float] = N
     return frame
 
 
-def run_image(path: str, cascade, output: Optional[str], **params) -> int:
+def blur_faces(frame: np.ndarray, faces: Sequence[Box], kernel: int = 51) -> np.ndarray:
+    """Tespit edilen yüz bölgelerini Gaussian blur ile anonimleştirir (yerinde değiştirir).
+
+    Kutular görüntü sınırlarına kırpılır; `kernel` tek sayıya yuvarlanır (OpenCV şartı).
+    Gizlilik için kullanılır: ör. paylaşılacak bir video/fotoğraftaki yüzleri bulanıklaştırmak.
+    """
+    if kernel < 1:
+        raise ValueError(f"kernel must be >= 1, got {kernel}")
+    kernel = kernel if kernel % 2 == 1 else kernel + 1
+    height, width = frame.shape[:2]
+    for (x, y, w, h) in faces:
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(width, x + w), min(height, y + h)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        frame[y0:y1, x0:x1] = cv2.GaussianBlur(frame[y0:y1, x0:x1], (kernel, kernel), 0)
+    return frame
+
+
+def annotate(frame: np.ndarray, faces: Sequence[Box], fps: Optional[float] = None,
+             blur: bool = False) -> np.ndarray:
+    """`blur=True` ise önce yüzleri bulanıklaştırır, sonra kutu ve sayacı çizer."""
+    if blur:
+        blur_faces(frame, faces)
+    return draw_faces(frame, faces, fps)
+
+
+def run_image(path: str, cascade, output: Optional[str], blur: bool = False, **params) -> int:
     frame = cv2.imread(path)
     if frame is None:
         raise SystemExit(f"Görüntü okunamadı: {path}")
     faces = detect_faces(frame, cascade, **params)
     print(f"{path}: {len(faces)} yüz bulundu")
-    draw_faces(frame, faces)
+    annotate(frame, faces, blur=blur)
     if output:
         cv2.imwrite(output, frame)
         print(f"Sonuç kaydedildi: {output}")
@@ -75,7 +103,7 @@ def run_image(path: str, cascade, output: Optional[str], **params) -> int:
     return len(faces)
 
 
-def run_stream(source: str, cascade, **params) -> None:
+def run_stream(source: str, cascade, blur: bool = False, **params) -> None:
     # Sayı verilirse kamera index'i, değilse video dosyası olarak aç.
     camera = cv2.VideoCapture(int(source) if source.isdigit() else source)
     if not camera.isOpened():
@@ -92,7 +120,7 @@ def run_stream(source: str, cascade, **params) -> None:
         prev = now
 
         faces = detect_faces(frame, cascade, **params)
-        cv2.imshow("Canli Yuz Tespiti", draw_faces(frame, faces, fps))
+        cv2.imshow("Canli Yuz Tespiti", annotate(frame, faces, fps, blur=blur))
 
         # Q tuşuna basılırsa çık
         if cv2.waitKey(1) & 0xFF == ord("q"):
@@ -110,14 +138,15 @@ def main() -> None:
     parser.add_argument("--cascade", default=DEFAULT_CASCADE, help="Haar Cascade XML dosyası")
     parser.add_argument("--scale-factor", type=float, default=1.3)
     parser.add_argument("--min-neighbors", type=int, default=5)
+    parser.add_argument("--blur", action="store_true", help="Bulunan yüzleri bulanıklaştır (anonimleştirme)")
     args = parser.parse_args()
 
     cascade = load_cascade(args.cascade)
     params = {"scale_factor": args.scale_factor, "min_neighbors": args.min_neighbors}
     if args.image:
-        run_image(args.image, cascade, args.output, **params)
+        run_image(args.image, cascade, args.output, blur=args.blur, **params)
     else:
-        run_stream(args.source, cascade, **params)
+        run_stream(args.source, cascade, blur=args.blur, **params)
 
 
 if __name__ == "__main__":
