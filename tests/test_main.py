@@ -71,3 +71,43 @@ def test_blur_faces_clips_boxes_outside_image():
     assert frame.shape == (50, 50, 3)
     with pytest.raises(ValueError):
         main.blur_faces(frame, [], kernel=0)
+
+
+class _FakeEyeCascade:
+    """Records the ROI it receives and returns fixed boxes in ROI coordinates."""
+
+    def __init__(self, boxes):
+        self.boxes = boxes
+        self.roi_shapes = []
+
+    def detectMultiScale(self, roi, **kwargs):
+        self.roi_shapes.append(roi.shape)
+        return self.boxes
+
+
+def test_detect_eyes_searches_upper_half_and_offsets_to_frame():
+    frame = np.zeros((200, 200, 3), dtype=np.uint8)
+    fake = _FakeEyeCascade([(5, 6, 10, 10), (40, 6, 12, 12), (20, 20, 4, 4)])
+    eyes = main.detect_eyes(frame, [(50, 60, 80, 80)], fake, max_per_face=2)
+    assert fake.roi_shapes == [(40, 80)]  # upper half of the 80x80 face
+    # two largest eyes kept, shifted by the face origin (50, 60)
+    assert eyes == [(90, 66, 12, 12), (55, 66, 10, 10)]
+
+
+def test_detect_eyes_skips_faces_outside_frame():
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    fake = _FakeEyeCascade([(0, 0, 5, 5)])
+    assert main.detect_eyes(frame, [(150, 150, 20, 20)], fake) == []
+    assert fake.roi_shapes == []
+
+
+def test_builtin_eye_cascade_loads():
+    if not os.path.isfile(os.path.join(cv2.data.haarcascades, main.EYE_CASCADE)):
+        pytest.skip("OpenCV paketi göz cascade dosyasını içermiyor")
+    eye = main.load_eye_cascade()
+    assert main.detect_eyes(np.zeros((120, 120, 3), dtype=np.uint8), [(10, 10, 100, 100)], eye) == []
+
+
+def test_missing_eye_cascade_raises():
+    with pytest.raises(RuntimeError):
+        main.load_eye_cascade("yok_boyle_goz.xml")

@@ -5,6 +5,7 @@ Kullanım:
     python main.py --source video.mp4       # video dosyası
     python main.py --image ornek1.png --output sonuc.png   # tek görüntü
     python main.py --blur                   # yüzleri bulanıklaştır (anonimleştirme)
+    python main.py --eyes                   # yüzlerin içinde gözleri de işaretle
 """
 import argparse
 import os
@@ -16,6 +17,7 @@ import cv2
 import numpy as np
 
 DEFAULT_CASCADE = "haarcascadefrontalface.xml"
+EYE_CASCADE = "haarcascade_eye.xml"  # OpenCV ile birlikte gelir (cv2.data.haarcascades)
 Box = Tuple[int, int, int, int]
 
 
@@ -50,6 +52,51 @@ def detect_faces(frame: np.ndarray, cascade: cv2.CascadeClassifier,
     return [tuple(int(v) for v in f) for f in faces]
 
 
+def load_eye_cascade(path: Optional[str] = None) -> cv2.CascadeClassifier:
+    """Göz modeli: verilen dosya, yoksa OpenCV ile gelen `haarcascade_eye.xml`.
+
+    Bazı OpenCV paketleri (ör. 5.x pip tekerlekleri) cascade dosyalarını içermez;
+    o durumda dosyayı OpenCV deposundan indirip `--eye-cascade` ile verin.
+    """
+    path = path or os.path.join(cv2.data.haarcascades, EYE_CASCADE)
+    if not os.path.isfile(path):
+        raise RuntimeError(f"Göz cascade dosyası bulunamadı: {path} (--eye-cascade ile yol verin)")
+    cascade = cv2.CascadeClassifier(path)
+    if cascade.empty():
+        raise RuntimeError(f"Göz cascade modeli yüklenemedi: {path}")
+    return cascade
+
+
+def detect_eyes(frame: np.ndarray, faces: Sequence[Box], eye_cascade,
+                scale_factor: float = 1.1, min_neighbors: int = 5,
+                max_per_face: int = 2) -> Sequence[Box]:
+    """Her yüz kutusunun üst yarısında göz arar, kutuları tam görüntü koordinatında döndürür.
+
+    Aramayı yüzün üst yarısıyla sınırlamak ağız/burun gibi yanlış pozitifleri azaltır
+    ve tüm karede aramaktan çok daha hızlıdır. Yüz başına en büyük `max_per_face` göz tutulur.
+    """
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    height, width = gray.shape[:2]
+    eyes = []
+    for (x, y, w, h) in faces:
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(width, x + w), min(height, y + h // 2)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        roi = gray[y0:y1, x0:x1]
+        found = eye_cascade.detectMultiScale(roi, scaleFactor=scale_factor, minNeighbors=min_neighbors)
+        found = sorted((tuple(int(v) for v in e) for e in found), key=lambda b: b[2] * b[3], reverse=True)
+        eyes.extend((ex + x0, ey + y0, ew, eh) for (ex, ey, ew, eh) in found[:max_per_face])
+    return eyes
+
+
+def draw_eyes(frame: np.ndarray, eyes: Sequence[Box]) -> np.ndarray:
+    """Gözlerin etrafına yeşil dikdörtgen çizer."""
+    for (x, y, w, h) in eyes:
+        cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 1)
+    return frame
+
+
 def draw_faces(frame: np.ndarray, faces: Sequence[Box], fps: Optional[float] = None) -> np.ndarray:
     """Yüzlerin etrafına mavi dikdörtgen, sol üste yüz sayısı (ve varsa FPS) yazar."""
     for (x, y, w, h) in faces:
@@ -79,20 +126,26 @@ def blur_faces(frame: np.ndarray, faces: Sequence[Box], kernel: int = 51) -> np.
 
 
 def annotate(frame: np.ndarray, faces: Sequence[Box], fps: Optional[float] = None,
-             blur: bool = False) -> np.ndarray:
-    """`blur=True` ise önce yüzleri bulanıklaştırır, sonra kutu ve sayacı çizer."""
+             blur: bool = False, eye_cascade=None) -> np.ndarray:
+    """`blur=True` ise önce yüzleri bulanıklaştırır, sonra kutu ve sayacı çizer.
+
+    `eye_cascade` verilirse gözler bulanıklaştırmadan ÖNCE tespit edilip işaretlenir.
+    """
+    eyes = detect_eyes(frame, faces, eye_cascade) if eye_cascade is not None else []
     if blur:
         blur_faces(frame, faces)
+    draw_eyes(frame, eyes)
     return draw_faces(frame, faces, fps)
 
 
-def run_image(path: str, cascade, output: Optional[str], blur: bool = False, **params) -> int:
+def run_image(path: str, cascade, output: Optional[str], blur: bool = False,
+              eye_cascade=None, **params) -> int:
     frame = cv2.imread(path)
     if frame is None:
         raise SystemExit(f"Görüntü okunamadı: {path}")
     faces = detect_faces(frame, cascade, **params)
     print(f"{path}: {len(faces)} yüz bulundu")
-    annotate(frame, faces, blur=blur)
+    annotate(frame, faces, blur=blur, eye_cascade=eye_cascade)
     if output:
         cv2.imwrite(output, frame)
         print(f"Sonuç kaydedildi: {output}")
@@ -103,7 +156,7 @@ def run_image(path: str, cascade, output: Optional[str], blur: bool = False, **p
     return len(faces)
 
 
-def run_stream(source: str, cascade, blur: bool = False, **params) -> None:
+def run_stream(source: str, cascade, blur: bool = False, eye_cascade=None, **params) -> None:
     # Sayı verilirse kamera index'i, değilse video dosyası olarak aç.
     camera = cv2.VideoCapture(int(source) if source.isdigit() else source)
     if not camera.isOpened():
@@ -120,7 +173,7 @@ def run_stream(source: str, cascade, blur: bool = False, **params) -> None:
         prev = now
 
         faces = detect_faces(frame, cascade, **params)
-        cv2.imshow("Canli Yuz Tespiti", annotate(frame, faces, fps, blur=blur))
+        cv2.imshow("Canli Yuz Tespiti", annotate(frame, faces, fps, blur=blur, eye_cascade=eye_cascade))
 
         # Q tuşuna basılırsa çık
         if cv2.waitKey(1) & 0xFF == ord("q"):
@@ -139,14 +192,18 @@ def main() -> None:
     parser.add_argument("--scale-factor", type=float, default=1.3)
     parser.add_argument("--min-neighbors", type=int, default=5)
     parser.add_argument("--blur", action="store_true", help="Bulunan yüzleri bulanıklaştır (anonimleştirme)")
+    parser.add_argument("--eyes", action="store_true", help="Yüzlerin içinde gözleri de tespit et ve işaretle")
+    parser.add_argument("--eye-cascade", default=None,
+                        help="Göz cascade XML dosyası (varsayılan: OpenCV ile gelen haarcascade_eye.xml)")
     args = parser.parse_args()
 
     cascade = load_cascade(args.cascade)
+    eye_cascade = load_eye_cascade(args.eye_cascade) if args.eyes else None
     params = {"scale_factor": args.scale_factor, "min_neighbors": args.min_neighbors}
     if args.image:
-        run_image(args.image, cascade, args.output, blur=args.blur, **params)
+        run_image(args.image, cascade, args.output, blur=args.blur, eye_cascade=eye_cascade, **params)
     else:
-        run_stream(args.source, cascade, blur=args.blur, **params)
+        run_stream(args.source, cascade, blur=args.blur, eye_cascade=eye_cascade, **params)
 
 
 if __name__ == "__main__":

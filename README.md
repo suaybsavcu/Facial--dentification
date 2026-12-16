@@ -76,7 +76,11 @@ python main.py --source video.mp4                     # video dosyası
 python main.py --image ornek1.png --output sonuc.png  # tek görüntü, sonucu kaydet
 python main.py --scale-factor 1.1 --min-neighbors 6   # tespit parametreleri
 python main.py --image ornek1.png --blur --output anonim.png  # yüzleri bulanıklaştır
+python main.py --image ornek1.png --eyes --output gozler.png  # gözleri de işaretle (yeşil)
+python main.py --eyes --eye-cascade haarcascade_eye.xml       # göz modelini elle ver
 ```
+
+`--eyes`, varsayılan olarak OpenCV ile gelen `haarcascade_eye.xml` modelini kullanır (OpenCV paketiniz cascade dosyalarını içermiyorsa dosyayı [opencv/data/haarcascades](https://github.com/opencv/opencv/tree/4.x/data/haarcascades) altından indirip `--eye-cascade` ile verin) ve gözleri yalnızca her yüzün üst yarısında arar (daha az yanlış pozitif, daha hızlı); yüz başına en fazla 2 göz işaretlenir.
 
 Değerlendirme (etiketli görüntülerde precision / recall / F1):
 
@@ -125,7 +129,7 @@ python -m pytest -q
 
 ## 🧪 Geliştirme Fikirleri
 
-* Göz ve gülümseme tespiti ekleme
+* ~~Göz tespiti~~ (`--eyes`), gülümseme tespiti ekleme
 * Derin öğrenme (DNN / CNN) tabanlı yüz tespiti
 * Yüz tanıma (Face Recognition)
 
