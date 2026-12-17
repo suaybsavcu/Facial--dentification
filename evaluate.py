@@ -30,16 +30,16 @@ def iou(a: Sequence[float], b: Sequence[float]) -> float:
     return inter / union if union > 0 else 0.0
 
 
-def match_boxes(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float = 0.5) -> Tuple[int, int, int]:
-    """Tahminleri etiketlerle açgözlü (en yüksek IoU önce) eşleştirir.
+def matched_ious(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float = 0.5) -> List[float]:
+    """Tahminleri etiketlerle açgözlü (en yüksek IoU önce) eşleştirir ve eşleşen çiftlerin IoU'larını döndürür.
 
-    Her etiket en fazla bir tahminle eşleşir. Döndürür: (TP, FP, FN).
+    Her etiket ve her tahmin en fazla bir kez eşleşir; IoU < eşik olan çiftler eşleşmez.
     """
     pairs = sorted(
         ((iou(p, g), i, j) for i, p in enumerate(preds) for j, g in enumerate(gts)),
         reverse=True,
     )
-    used_p, used_g = set(), set()
+    used_p, used_g, ious = set(), set(), []
     for score, i, j in pairs:
         if score < iou_threshold:
             break
@@ -47,7 +47,16 @@ def match_boxes(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float =
             continue
         used_p.add(i)
         used_g.add(j)
-    tp = len(used_p)
+        ious.append(score)
+    return ious
+
+
+def match_boxes(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float = 0.5) -> Tuple[int, int, int]:
+    """Tahminleri etiketlerle açgözlü (en yüksek IoU önce) eşleştirir.
+
+    Her etiket en fazla bir tahminle eşleşir. Döndürür: (TP, FP, FN).
+    """
+    tp = len(matched_ious(preds, gts, iou_threshold))
     return tp, len(preds) - tp, len(gts) - tp
 
 
@@ -89,15 +98,23 @@ def load_images(annotations: List[dict], image_dir: str) -> Tuple[List[Tuple[obj
 
 def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_threshold: float = 0.5,
                     **detect_params) -> Dict[str, float]:
-    """Önceden okunmuş görüntülerde tespit yapıp toplam metrikleri döndürür."""
+    """Önceden okunmuş görüntülerde tespit yapıp toplam metrikleri döndürür.
+
+    `mean_iou`: doğru (TP) eşleşmelerin ortalama IoU'su, yani kutu yerleşim kalitesi
+    (hiç TP yoksa None). Recall aynı kalırken mean_iou düşükse kutular yüzü kaymış/geniş çiziyordur.
+    """
     from main import detect_faces
 
-    tp = fp = fn = 0
+    fp = fn = 0
+    ious: List[float] = []
     for frame, gts in loaded:
         preds = detect_faces(frame, cascade, **detect_params)
-        t, f, n = match_boxes(preds, gts, iou_threshold)
-        tp, fp, fn = tp + t, fp + f, fn + n
-    result = summarize(tp, fp, fn)
+        matched = matched_ious(preds, gts, iou_threshold)
+        ious.extend(matched)
+        fp += len(preds) - len(matched)
+        fn += len(gts) - len(matched)
+    result = summarize(len(ious), fp, fn)
+    result["mean_iou"] = sum(ious) / len(ious) if ious else None
     result["images"] = len(loaded)
     return result
 
@@ -175,6 +192,8 @@ def main() -> None:
     )
     print(f"Görüntü: {metrics['images']}  TP: {metrics['tp']}  FP: {metrics['fp']}  FN: {metrics['fn']}")
     print(f"Precision: {metrics['precision']:.3f}  Recall: {metrics['recall']:.3f}  F1: {metrics['f1']:.3f}")
+    mean_iou = metrics["mean_iou"]
+    print(f"TP eşleşmelerinin ortalama IoU'su: {'n/a' if mean_iou is None else f'{mean_iou:.3f}'}")
     if metrics["skipped"]:
         print(f"Okunamayan görüntüler atlandı: {', '.join(metrics['skipped'])}")
     if args.output_json:

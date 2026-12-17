@@ -92,3 +92,39 @@ def test_sweep_rejects_invalid_scale_factor(tmp_path):
 
     with pytest.raises(ValueError):
         sweep([], str(tmp_path), _FakeCascade(), [1.0], [5])
+
+
+def test_matched_ious_returns_iou_per_true_positive():
+    from evaluate import matched_ious
+
+    gts = [(0, 0, 10, 10), (50, 50, 10, 10)]
+    preds = [(0, 0, 10, 10), (55, 50, 10, 10), (100, 100, 10, 10)]
+    assert matched_ious(preds, gts, iou_threshold=0.5) == [pytest.approx(1.0)]
+    ious = matched_ious(preds, gts, iou_threshold=0.3)
+    assert sorted(ious) == [pytest.approx(50 / 150), pytest.approx(1.0)]
+
+
+class _ShiftedCascade:
+    """Yüzü 5 piksel sağa kaymış olarak bulan sahte cascade."""
+
+    def detectMultiScale(self, gray, scaleFactor, minNeighbors, minSize):
+        return [(15, 10, 40, 40)]
+
+
+def test_evaluate_reports_mean_iou_of_true_positives(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((120, 120, 3), dtype=np.uint8))
+    annotations = [{"file": "a.png", "boxes": [[10, 10, 40, 40]]}]
+    metrics = evaluate(annotations, str(tmp_path), _ShiftedCascade())
+    assert metrics["tp"] == 1
+    # 35x40 kesişim / (1600 + 1600 - 1400)
+    assert metrics["mean_iou"] == pytest.approx(1400 / 1800)
+
+
+def test_evaluate_mean_iou_is_none_without_true_positives(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((120, 120, 3), dtype=np.uint8))
+    metrics = evaluate([{"file": "a.png", "boxes": []}], str(tmp_path), _ShiftedCascade())
+    assert metrics["mean_iou"] is None and metrics["fp"] == 1

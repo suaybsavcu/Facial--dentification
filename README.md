@@ -13,7 +13,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * Ekranda yüz sayısı ve FPS gösterimi
 * Yüzleri bulanıklaştırarak anonimleştirme (`--blur`), kamera/video ve tek görüntüde
 * Haar Cascade algoritması ile yüz tespiti
-* Etiketli görüntülerde IoU tabanlı precision / recall / F1 değerlendirmesi (`evaluate.py`)
+* Etiketli görüntülerde IoU tabanlı precision / recall / F1 ve doğru tespitlerin ortalama IoU'su (kutu yerleşim kalitesi) değerlendirmesi (`evaluate.py`)
 * `scaleFactor` × `minNeighbors` parametre taraması, F1'e göre sıralı tablo (`evaluate.py --sweep`)
 * Aynı anda birden fazla yüz algılama
 * Düşük donanım gereksinimi
@@ -94,7 +94,7 @@ python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep 
     --sweep-scale 1.05,1.1,1.2,1.3 --sweep-neighbors 3,4,5,6,8 --output-json sweep.json
 ```
 
-`etiketler.json` biçimi (kutular `x, y, w, h` piksel): `[{"file": "aile.jpg", "boxes": [[34, 50, 80, 80]]}]`. Bir tespit, eşleşmemiş bir etiketle IoU ≥ eşik ise doğru sayılır. `--sweep` görüntüleri bir kez okuyup tüm kombinasyonları dener. Aynı veride hem ayar seçip hem sonuç raporlamak iyimser olur; seçilen ayarı ayrı bir test kümesinde tekrar ölçün.
+`etiketler.json` biçimi (kutular `x, y, w, h` piksel): `[{"file": "aile.jpg", "boxes": [[34, 50, 80, 80]]}]`. Bir tespit, eşleşmemiş bir etiketle IoU ≥ eşik ise doğru sayılır. Çıktıdaki `mean_iou`, doğru eşleşmelerin ortalama IoU'sudur; recall iyi ama `mean_iou` düşükse kutular yüzü kaymış ya da gereğinden geniş çiziyordur (hiç TP yoksa `n/a` / JSON'da `null`). `--sweep` görüntüleri bir kez okuyup tüm kombinasyonları dener. Aynı veride hem ayar seçip hem sonuç raporlamak iyimser olur; seçilen ayarı ayrı bir test kümesinde tekrar ölçün.
 
 Testler (kamera gerekmez):
 
