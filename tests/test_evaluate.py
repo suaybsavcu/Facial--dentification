@@ -9,7 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from evaluate import evaluate, iou, load_annotations, match_boxes, summarize  # noqa: E402
+from evaluate import evaluate, iou, load_annotations, match_boxes, summarize, worst_images  # noqa: E402
 
 
 def test_iou_identical_disjoint_and_partial():
@@ -128,3 +128,30 @@ def test_evaluate_mean_iou_is_none_without_true_positives(tmp_path):
     cv2.imwrite(str(tmp_path / "a.png"), np.zeros((120, 120, 3), dtype=np.uint8))
     metrics = evaluate([{"file": "a.png", "boxes": []}], str(tmp_path), _ShiftedCascade())
     assert metrics["mean_iou"] is None and metrics["fp"] == 1
+
+
+def test_evaluate_reports_per_image_counts(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+
+    for name in ("a.png", "b.png"):
+        cv2.imwrite(str(tmp_path / name), np.zeros((120, 120, 3), dtype=np.uint8))
+    annotations = [
+        {"file": "a.png", "boxes": [[10, 10, 40, 40]]},   # kaymış ama IoU>=0.5 -> TP
+        {"file": "yok.png", "boxes": [[0, 0, 5, 5]]},     # okunamaz, atlanır
+        {"file": "b.png", "boxes": []},                   # tespit FP olur
+    ]
+    metrics = evaluate(annotations, str(tmp_path), _ShiftedCascade())
+    assert metrics["per_image"] == [
+        {"file": "a.png", "tp": 1, "fp": 0, "fn": 0},
+        {"file": "b.png", "tp": 0, "fp": 1, "fn": 0},
+    ]
+
+
+def test_worst_images_sorts_by_errors_and_skips_perfect():
+    per_image = [
+        {"file": "ok.png", "tp": 2, "fp": 0, "fn": 0},
+        {"file": "x.png", "tp": 0, "fp": 1, "fn": 0},
+        {"file": "y.png", "tp": 0, "fp": 1, "fn": 2},
+    ]
+    assert [r["file"] for r in worst_images(per_image, 5)] == ["y.png", "x.png"]
+    assert [r["file"] for r in worst_images(per_image, 1)] == ["y.png"]

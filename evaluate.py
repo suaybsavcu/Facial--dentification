@@ -5,6 +5,7 @@ Kullanım:
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ \
         --scale-factor 1.1 --min-neighbors 6 --iou 0.5 --output-json metrics.json
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep
+    python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --worst 5
 
 Etiket dosyası biçimi (kutular piksel cinsinden x, y, w, h):
     [{"file": "aile.jpg", "boxes": [[34, 50, 80, 80], [200, 48, 76, 76]]}, ...]
@@ -14,7 +15,7 @@ Bir tespit, henüz eşleşmemiş bir etiket kutusuyla IoU >= eşik ise doğru (T
 import argparse
 import json
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 Box = Tuple[int, int, int, int]
 
@@ -97,33 +98,51 @@ def load_images(annotations: List[dict], image_dir: str) -> Tuple[List[Tuple[obj
 
 
 def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_threshold: float = 0.5,
-                    **detect_params) -> Dict[str, float]:
+                    names: Optional[Sequence[str]] = None, **detect_params) -> Dict[str, float]:
     """Önceden okunmuş görüntülerde tespit yapıp toplam metrikleri döndürür.
 
     `mean_iou`: doğru (TP) eşleşmelerin ortalama IoU'su, yani kutu yerleşim kalitesi
     (hiç TP yoksa None). Recall aynı kalırken mean_iou düşükse kutular yüzü kaymış/geniş çiziyordur.
+    `names` (``loaded`` ile aynı sırada dosya adları) verilirse görüntü bazlı
+    TP/FP/FN listesi `per_image` anahtarında döner (hata analizi için).
     """
     from main import detect_faces
 
+    if names is not None and len(names) != len(loaded):
+        raise ValueError("names ve loaded aynı uzunlukta olmalı")
     fp = fn = 0
     ious: List[float] = []
-    for frame, gts in loaded:
+    per_image = []
+    for k, (frame, gts) in enumerate(loaded):
         preds = detect_faces(frame, cascade, **detect_params)
         matched = matched_ious(preds, gts, iou_threshold)
         ious.extend(matched)
-        fp += len(preds) - len(matched)
-        fn += len(gts) - len(matched)
+        img_fp, img_fn = len(preds) - len(matched), len(gts) - len(matched)
+        fp += img_fp
+        fn += img_fn
+        if names is not None:
+            per_image.append({"file": names[k], "tp": len(matched), "fp": img_fp, "fn": img_fn})
     result = summarize(len(ious), fp, fn)
     result["mean_iou"] = sum(ious) / len(ious) if ious else None
     result["images"] = len(loaded)
+    if names is not None:
+        result["per_image"] = per_image
     return result
+
+
+def worst_images(per_image: List[dict], n: int) -> List[dict]:
+    """En çok hata (FP + FN) yapılan `n` görüntüyü döndürür; hatasız görüntüler dahil edilmez."""
+    with_errors = [r for r in per_image if r["fp"] + r["fn"] > 0]
+    return sorted(with_errors, key=lambda r: (r["fp"] + r["fn"], r["fn"]), reverse=True)[:n]
 
 
 def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: float = 0.5,
              **detect_params) -> Dict[str, float]:
     """Tüm görüntülerde tespit yapıp toplam precision / recall / F1 döndürür."""
     loaded, skipped = load_images(annotations, image_dir)
-    result = evaluate_loaded(loaded, cascade, iou_threshold, **detect_params)
+    skipped_set = set(skipped)
+    names = [item["file"] for item in annotations if item["file"] not in skipped_set]
+    result = evaluate_loaded(loaded, cascade, iou_threshold, names=names, **detect_params)
     result["skipped"] = skipped
     return result
 
@@ -161,6 +180,8 @@ def main() -> None:
     parser.add_argument("--min-neighbors", type=int, default=5)
     parser.add_argument("--iou", type=float, default=0.5, help="TP için IoU eşiği")
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
+    parser.add_argument("--worst", type=int, default=0, metavar="N",
+                        help="En çok FP + FN yapılan N görüntüyü listele (hata analizi)")
     parser.add_argument("--sweep", action="store_true",
                         help="--sweep-scale x --sweep-neighbors ızgarasını dene ve F1'e göre sırala")
     parser.add_argument("--sweep-scale", default="1.05,1.1,1.2,1.3", help="Virgülle ayrılmış scaleFactor değerleri")
@@ -194,6 +215,11 @@ def main() -> None:
     print(f"Precision: {metrics['precision']:.3f}  Recall: {metrics['recall']:.3f}  F1: {metrics['f1']:.3f}")
     mean_iou = metrics["mean_iou"]
     print(f"TP eşleşmelerinin ortalama IoU'su: {'n/a' if mean_iou is None else f'{mean_iou:.3f}'}")
+    if args.worst > 0:
+        worst = worst_images(metrics["per_image"], args.worst)
+        print(f"En çok hata yapılan görüntüler ({len(worst)}):" if worst else "Hatalı görüntü yok.")
+        for r in worst:
+            print(f"  {r['file']}: TP={r['tp']} FP={r['fp']} FN={r['fn']}")
     if metrics["skipped"]:
         print(f"Okunamayan görüntüler atlandı: {', '.join(metrics['skipped'])}")
     if args.output_json:
