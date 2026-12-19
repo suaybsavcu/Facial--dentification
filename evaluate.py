@@ -6,6 +6,7 @@ Kullanım:
         --scale-factor 1.1 --min-neighbors 6 --iou 0.5 --output-json metrics.json
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --worst 5
+    python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --save-errors hatalar/
 
 Etiket dosyası biçimi (kutular piksel cinsinden x, y, w, h):
     [{"file": "aile.jpg", "boxes": [[34, 50, 80, 80], [200, 48, 76, 76]]}, ...]
@@ -31,16 +32,18 @@ def iou(a: Sequence[float], b: Sequence[float]) -> float:
     return inter / union if union > 0 else 0.0
 
 
-def matched_ious(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float = 0.5) -> List[float]:
-    """Tahminleri etiketlerle açgözlü (en yüksek IoU önce) eşleştirir ve eşleşen çiftlerin IoU'larını döndürür.
+def match_pairs(preds: Sequence[Box], gts: Sequence[Box],
+                iou_threshold: float = 0.5) -> List[Tuple[int, int, float]]:
+    """Tahminleri etiketlerle açgözlü (en yüksek IoU önce) eşleştirir.
 
     Her etiket ve her tahmin en fazla bir kez eşleşir; IoU < eşik olan çiftler eşleşmez.
+    Döndürür: [(tahmin_indeksi, etiket_indeksi, iou), ...].
     """
     pairs = sorted(
         ((iou(p, g), i, j) for i, p in enumerate(preds) for j, g in enumerate(gts)),
         reverse=True,
     )
-    used_p, used_g, ious = set(), set(), []
+    used_p, used_g, matches = set(), set(), []
     for score, i, j in pairs:
         if score < iou_threshold:
             break
@@ -48,8 +51,36 @@ def matched_ious(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float 
             continue
         used_p.add(i)
         used_g.add(j)
-        ious.append(score)
-    return ious
+        matches.append((i, j, score))
+    return matches
+
+
+def matched_ious(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float = 0.5) -> List[float]:
+    """Eşleşen (TP) tahmin-etiket çiftlerinin IoU değerleri (bkz. ``match_pairs``)."""
+    return [score for _, _, score in match_pairs(preds, gts, iou_threshold)]
+
+
+# BGR renkler: hata görselleştirmesi
+COLOR_TP = (255, 0, 0)    # mavi: doğru tespit
+COLOR_FP = (0, 0, 255)    # kırmızı: yanlış tespit
+COLOR_FN = (0, 255, 255)  # sarı: kaçırılan yüz (etiket)
+
+
+def draw_errors(frame, preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float = 0.5):
+    """Görüntünün kopyasına TP (mavi), FP (kırmızı) ve kaçırılan etiketleri (sarı) çizer."""
+    import cv2
+
+    out = frame.copy()
+    matches = match_pairs(preds, gts, iou_threshold)
+    tp_preds = {i for i, _, _ in matches}
+    found_gts = {j for _, j, _ in matches}
+    for k, (x, y, w, h) in enumerate(preds):
+        color = COLOR_TP if k in tp_preds else COLOR_FP
+        cv2.rectangle(out, (int(x), int(y)), (int(x + w), int(y + h)), color, 2)
+    for k, (x, y, w, h) in enumerate(gts):
+        if k not in found_gts:
+            cv2.rectangle(out, (int(x), int(y)), (int(x + w), int(y + h)), COLOR_FN, 2)
+    return out
 
 
 def match_boxes(preds: Sequence[Box], gts: Sequence[Box], iou_threshold: float = 0.5) -> Tuple[int, int, int]:
@@ -98,18 +129,27 @@ def load_images(annotations: List[dict], image_dir: str) -> Tuple[List[Tuple[obj
 
 
 def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_threshold: float = 0.5,
-                    names: Optional[Sequence[str]] = None, **detect_params) -> Dict[str, float]:
+                    names: Optional[Sequence[str]] = None, errors_dir: Optional[str] = None,
+                    **detect_params) -> Dict[str, float]:
     """Önceden okunmuş görüntülerde tespit yapıp toplam metrikleri döndürür.
 
     `mean_iou`: doğru (TP) eşleşmelerin ortalama IoU'su, yani kutu yerleşim kalitesi
     (hiç TP yoksa None). Recall aynı kalırken mean_iou düşükse kutular yüzü kaymış/geniş çiziyordur.
     `names` (``loaded`` ile aynı sırada dosya adları) verilirse görüntü bazlı
     TP/FP/FN listesi `per_image` anahtarında döner (hata analizi için).
+    `errors_dir` (``names`` ile birlikte) verilirse FP ya da FN içeren her görüntü,
+    kutuları renklendirilmiş olarak bu klasöre aynı adla kaydedilir (bkz. ``draw_errors``).
     """
     from main import detect_faces
 
     if names is not None and len(names) != len(loaded):
         raise ValueError("names ve loaded aynı uzunlukta olmalı")
+    if errors_dir is not None:
+        if names is None:
+            raise ValueError("errors_dir için names gerekli")
+        import cv2
+
+        Path(errors_dir).mkdir(parents=True, exist_ok=True)
     fp = fn = 0
     ious: List[float] = []
     per_image = []
@@ -122,6 +162,9 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
         fn += img_fn
         if names is not None:
             per_image.append({"file": names[k], "tp": len(matched), "fp": img_fp, "fn": img_fn})
+        if errors_dir is not None and img_fp + img_fn > 0:
+            out_path = Path(errors_dir) / Path(names[k]).name
+            cv2.imwrite(str(out_path), draw_errors(frame, preds, gts, iou_threshold))
     result = summarize(len(ious), fp, fn)
     result["mean_iou"] = sum(ious) / len(ious) if ious else None
     result["images"] = len(loaded)
@@ -137,12 +180,16 @@ def worst_images(per_image: List[dict], n: int) -> List[dict]:
 
 
 def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: float = 0.5,
-             **detect_params) -> Dict[str, float]:
-    """Tüm görüntülerde tespit yapıp toplam precision / recall / F1 döndürür."""
+             errors_dir: Optional[str] = None, **detect_params) -> Dict[str, float]:
+    """Tüm görüntülerde tespit yapıp toplam precision / recall / F1 döndürür.
+
+    `errors_dir` verilirse hatalı görüntüler renklendirilmiş kutularla oraya kaydedilir.
+    """
     loaded, skipped = load_images(annotations, image_dir)
     skipped_set = set(skipped)
     names = [item["file"] for item in annotations if item["file"] not in skipped_set]
-    result = evaluate_loaded(loaded, cascade, iou_threshold, names=names, **detect_params)
+    result = evaluate_loaded(loaded, cascade, iou_threshold, names=names, errors_dir=errors_dir,
+                             **detect_params)
     result["skipped"] = skipped
     return result
 
@@ -182,6 +229,9 @@ def main() -> None:
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
     parser.add_argument("--worst", type=int, default=0, metavar="N",
                         help="En çok FP + FN yapılan N görüntüyü listele (hata analizi)")
+    parser.add_argument("--save-errors", metavar="DIR", default=None,
+                        help="FP/FN içeren görüntüleri kutular renklendirilmiş olarak DIR'e kaydet "
+                             "(mavi=TP, kırmızı=FP, sarı=kaçırılan yüz)")
     parser.add_argument("--sweep", action="store_true",
                         help="--sweep-scale x --sweep-neighbors ızgarasını dene ve F1'e göre sırala")
     parser.add_argument("--sweep-scale", default="1.05,1.1,1.2,1.3", help="Virgülle ayrılmış scaleFactor değerleri")
@@ -209,7 +259,8 @@ def main() -> None:
 
     metrics = evaluate(
         load_annotations(args.annotations), args.image_dir, load_cascade(args.cascade),
-        iou_threshold=args.iou, scale_factor=args.scale_factor, min_neighbors=args.min_neighbors,
+        iou_threshold=args.iou, errors_dir=args.save_errors,
+        scale_factor=args.scale_factor, min_neighbors=args.min_neighbors,
     )
     print(f"Görüntü: {metrics['images']}  TP: {metrics['tp']}  FP: {metrics['fp']}  FN: {metrics['fn']}")
     print(f"Precision: {metrics['precision']:.3f}  Recall: {metrics['recall']:.3f}  F1: {metrics['f1']:.3f}")
@@ -220,6 +271,9 @@ def main() -> None:
         print(f"En çok hata yapılan görüntüler ({len(worst)}):" if worst else "Hatalı görüntü yok.")
         for r in worst:
             print(f"  {r['file']}: TP={r['tp']} FP={r['fp']} FN={r['fn']}")
+    if args.save_errors:
+        n_err = sum(1 for r in metrics["per_image"] if r["fp"] + r["fn"] > 0)
+        print(f"Hatalı {n_err} görüntü kaydedildi: {args.save_errors}")
     if metrics["skipped"]:
         print(f"Okunamayan görüntüler atlandı: {', '.join(metrics['skipped'])}")
     if args.output_json:

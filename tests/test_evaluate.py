@@ -9,7 +9,10 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from evaluate import evaluate, iou, load_annotations, match_boxes, summarize, worst_images  # noqa: E402
+from evaluate import (  # noqa: E402
+    COLOR_FN, COLOR_FP, COLOR_TP, draw_errors, evaluate, iou, load_annotations, match_boxes,
+    match_pairs, summarize, worst_images,
+)
 
 
 def test_iou_identical_disjoint_and_partial():
@@ -155,3 +158,36 @@ def test_worst_images_sorts_by_errors_and_skips_perfect():
     ]
     assert [r["file"] for r in worst_images(per_image, 5)] == ["y.png", "x.png"]
     assert [r["file"] for r in worst_images(per_image, 1)] == ["y.png"]
+
+
+def test_match_pairs_returns_indices_and_iou():
+    gts = [(0, 0, 10, 10), (50, 50, 10, 10)]
+    preds = [(100, 100, 10, 10), (0, 0, 10, 10)]
+    assert match_pairs(preds, gts) == [(1, 0, pytest.approx(1.0))]
+
+
+def test_draw_errors_colors_tp_fp_and_missed_faces():
+    pytest.importorskip("cv2")
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    gts = [(10, 10, 20, 20), (60, 60, 20, 20)]          # ikincisi kaçırılıyor (FN)
+    preds = [(10, 10, 20, 20), (60, 10, 20, 20)]        # ikincisi FP
+    out = draw_errors(frame, preds, gts)
+    assert frame.sum() == 0                              # orijinal değişmez
+    assert tuple(out[10, 10]) == COLOR_TP
+    assert tuple(out[10, 60]) == COLOR_FP
+    assert tuple(out[60, 60]) == COLOR_FN
+
+
+def test_save_errors_writes_only_images_with_errors(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    img_dir = tmp_path / "img"
+    img_dir.mkdir()
+    for name in ("a.png", "b.png"):
+        cv2.imwrite(str(img_dir / name), np.zeros((120, 120, 3), dtype=np.uint8))
+    annotations = [
+        {"file": "a.png", "boxes": [[10, 10, 40, 40]]},   # TP, hatasız
+        {"file": "b.png", "boxes": []},                   # FP
+    ]
+    out_dir = tmp_path / "hatalar"
+    evaluate(annotations, str(img_dir), _ShiftedCascade(), errors_dir=str(out_dir))
+    assert sorted(p.name for p in out_dir.iterdir()) == ["b.png"]

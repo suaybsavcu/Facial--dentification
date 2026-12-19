@@ -14,6 +14,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * Yüzleri bulanıklaştırarak anonimleştirme (`--blur`), kamera/video ve tek görüntüde
 * Haar Cascade algoritması ile yüz tespiti
 * Etiketli görüntülerde IoU tabanlı precision / recall / F1 ve doğru tespitlerin ortalama IoU'su (kutu yerleşim kalitesi) değerlendirmesi (`evaluate.py`)
+* Hata görselleştirme: FP/FN içeren görüntüleri renkli kutularla kaydetme (`evaluate.py --save-errors`)
 * `scaleFactor` × `minNeighbors` parametre taraması, F1'e göre sıralı tablo (`evaluate.py --sweep`)
 * Aynı anda birden fazla yüz algılama
 * Düşük donanım gereksinimi
@@ -92,12 +93,15 @@ python evaluate.py --annotations etiketler.json --image-dir goruntuler/ \
 # Hata analizi: en çok FP + FN yapılan 5 görüntüyü listele
 python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --worst 5
 
+# Hatalı görüntüleri görsel olarak kaydet (mavi=TP, kırmızı=FP, sarı=kaçırılan yüz)
+python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --save-errors hatalar/
+
 # Parametre taraması: her kombinasyon için precision / recall / F1, en iyisi en üstte
 python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep \
     --sweep-scale 1.05,1.1,1.2,1.3 --sweep-neighbors 3,4,5,6,8 --output-json sweep.json
 ```
 
-`etiketler.json` biçimi (kutular `x, y, w, h` piksel): `[{"file": "aile.jpg", "boxes": [[34, 50, 80, 80]]}]`. Bir tespit, eşleşmemiş bir etiketle IoU ≥ eşik ise doğru sayılır. Çıktıdaki `mean_iou`, doğru eşleşmelerin ortalama IoU'sudur; recall iyi ama `mean_iou` düşükse kutular yüzü kaymış ya da gereğinden geniş çiziyordur (hiç TP yoksa `n/a` / JSON'da `null`). JSON çıktısındaki `per_image` görüntü bazlı TP/FP/FN sayılarını içerir; `--worst N` en çok hata yapılan N görüntüyü yazdırır. `--sweep` görüntüleri bir kez okuyup tüm kombinasyonları dener. Aynı veride hem ayar seçip hem sonuç raporlamak iyimser olur; seçilen ayarı ayrı bir test kümesinde tekrar ölçün.
+`etiketler.json` biçimi (kutular `x, y, w, h` piksel): `[{"file": "aile.jpg", "boxes": [[34, 50, 80, 80]]}]`. Bir tespit, eşleşmemiş bir etiketle IoU ≥ eşik ise doğru sayılır. Çıktıdaki `mean_iou`, doğru eşleşmelerin ortalama IoU'sudur; recall iyi ama `mean_iou` düşükse kutular yüzü kaymış ya da gereğinden geniş çiziyordur (hiç TP yoksa `n/a` / JSON'da `null`). JSON çıktısındaki `per_image` görüntü bazlı TP/FP/FN sayılarını içerir; `--worst N` en çok hata yapılan N görüntüyü yazdırır; `--save-errors DIR` FP ya da FN içeren her görüntüyü kutuları renklendirilmiş olarak (mavi = doğru tespit, kırmızı = yanlış tespit, sarı = kaçırılan yüz) aynı dosya adıyla `DIR` klasörüne kaydeder. `--sweep` görüntüleri bir kez okuyup tüm kombinasyonları dener. Aynı veride hem ayar seçip hem sonuç raporlamak iyimser olur; seçilen ayarı ayrı bir test kümesinde tekrar ölçün.
 
 Testler (kamera gerekmez):
 
