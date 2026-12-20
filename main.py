@@ -6,6 +6,7 @@ Kullanım:
     python main.py --image ornek1.png --output sonuc.png   # tek görüntü
     python main.py --blur                   # yüzleri bulanıklaştır (anonimleştirme)
     python main.py --eyes                   # yüzlerin içinde gözleri de işaretle
+    python main.py --min-size 60            # 60x60 pikselden küçük tespitleri at
 """
 import argparse
 import os
@@ -50,6 +51,24 @@ def detect_faces(frame: np.ndarray, cascade: cv2.CascadeClassifier,
     faces = cascade.detectMultiScale(gray, scaleFactor=scale_factor,
                                      minNeighbors=min_neighbors, minSize=min_size)
     return [tuple(int(v) for v in f) for f in faces]
+
+
+def parse_min_size(text: str) -> Tuple[int, int]:
+    """`--min-size` değerini (genişlik, yükseklik) olarak çözer: "40" -> (40, 40), "40x60" -> (40, 60).
+
+    Bu boyuttan küçük tespitler atılır; uzaktaki küçük "yüz" yanlış pozitiflerini
+    azaltmanın ve taramayı hızlandırmanın en basit yoludur. Değerler pozitif olmalı.
+    """
+    parts = text.lower().split("x")
+    try:
+        if len(parts) not in (1, 2):
+            raise ValueError
+        sizes = [int(v) for v in parts]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"min-size 'N' ya da 'GxY' olmalı, verilen: {text!r}") from None
+    if any(v <= 0 for v in sizes):
+        raise argparse.ArgumentTypeError(f"min-size pozitif olmalı, verilen: {text!r}")
+    return (sizes[0], sizes[-1])
 
 
 def load_eye_cascade(path: Optional[str] = None) -> cv2.CascadeClassifier:
@@ -191,6 +210,8 @@ def main() -> None:
     parser.add_argument("--cascade", default=DEFAULT_CASCADE, help="Haar Cascade XML dosyası")
     parser.add_argument("--scale-factor", type=float, default=1.3)
     parser.add_argument("--min-neighbors", type=int, default=5)
+    parser.add_argument("--min-size", type=parse_min_size, default=(30, 30), metavar="N|GxY",
+                        help="Bundan küçük tespitleri at, ör. 60 ya da 60x80 piksel (varsayılan: 30)")
     parser.add_argument("--blur", action="store_true", help="Bulunan yüzleri bulanıklaştır (anonimleştirme)")
     parser.add_argument("--eyes", action="store_true", help="Yüzlerin içinde gözleri de tespit et ve işaretle")
     parser.add_argument("--eye-cascade", default=None,
@@ -199,7 +220,8 @@ def main() -> None:
 
     cascade = load_cascade(args.cascade)
     eye_cascade = load_eye_cascade(args.eye_cascade) if args.eyes else None
-    params = {"scale_factor": args.scale_factor, "min_neighbors": args.min_neighbors}
+    params = {"scale_factor": args.scale_factor, "min_neighbors": args.min_neighbors,
+              "min_size": args.min_size}
     if args.image:
         run_image(args.image, cascade, args.output, blur=args.blur, eye_cascade=eye_cascade, **params)
     else:

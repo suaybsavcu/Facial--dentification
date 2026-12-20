@@ -90,6 +90,23 @@ def test_sweep_ranks_settings_by_f1(tmp_path):
     assert [r["f1"] for r in results] == sorted((r["f1"] for r in results), reverse=True)
 
 
+def test_sweep_passes_min_size_to_detector(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    from evaluate import sweep
+
+    seen = []
+
+    class _RecordingCascade(_FakeCascade):
+        def detectMultiScale(self, gray, scaleFactor, minNeighbors, minSize):
+            seen.append(tuple(minSize))
+            return super().detectMultiScale(gray, scaleFactor, minNeighbors, minSize)
+
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((120, 120, 3), dtype=np.uint8))
+    annotations = [{"file": "a.png", "boxes": [[10, 10, 40, 40]]}]
+    sweep(annotations, str(tmp_path), _RecordingCascade(), [1.3], [3, 5], min_size=(48, 64))
+    assert seen == [(48, 64), (48, 64)]
+
+
 def test_sweep_rejects_invalid_scale_factor(tmp_path):
     from evaluate import sweep
 

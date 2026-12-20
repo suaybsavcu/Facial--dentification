@@ -3,7 +3,7 @@
 Kullanım:
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ \
-        --scale-factor 1.1 --min-neighbors 6 --iou 0.5 --output-json metrics.json
+        --scale-factor 1.1 --min-neighbors 6 --min-size 40 --iou 0.5 --output-json metrics.json
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --worst 5
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --save-errors hatalar/
@@ -195,10 +195,11 @@ def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: fl
 
 
 def sweep(annotations: List[dict], image_dir: str, cascade, scale_factors: Sequence[float],
-          min_neighbors_list: Sequence[int], iou_threshold: float = 0.5) -> List[Dict[str, float]]:
+          min_neighbors_list: Sequence[int], iou_threshold: float = 0.5,
+          min_size: Tuple[int, int] = (30, 30)) -> List[Dict[str, float]]:
     """scaleFactor x minNeighbors ızgarasını dener; sonuçları F1'e göre (eşitlikte precision) sıralar.
 
-    Görüntüler yalnızca bir kez okunur. Not: aynı veride hem ayar yapıp hem rapor
+    `min_size` tüm kombinasyonlarda sabit tutulur. Görüntüler yalnızca bir kez okunur. Not: aynı veride hem ayar yapıp hem rapor
     vermek iyimser sonuç verir; seçilen ayarı ayrı bir test kümesinde doğrulayın.
     """
     for sf in scale_factors:
@@ -208,7 +209,8 @@ def sweep(annotations: List[dict], image_dir: str, cascade, scale_factors: Seque
     results = []
     for sf in scale_factors:
         for mn in min_neighbors_list:
-            r = evaluate_loaded(loaded, cascade, iou_threshold, scale_factor=sf, min_neighbors=mn)
+            r = evaluate_loaded(loaded, cascade, iou_threshold, scale_factor=sf, min_neighbors=mn,
+                                min_size=min_size)
             r.update(scale_factor=sf, min_neighbors=mn)
             results.append(r)
     return sorted(results, key=lambda r: (r["f1"], r["precision"]), reverse=True)
@@ -219,12 +221,16 @@ def _parse_list(text: str, cast):
 
 
 def main() -> None:
+    from main import parse_min_size
+
     parser = argparse.ArgumentParser(description="Haar Cascade yüz tespiti değerlendirmesi")
     parser.add_argument("--annotations", required=True, help="Etiket JSON dosyası")
     parser.add_argument("--image-dir", required=True, help="Görüntülerin bulunduğu klasör")
     parser.add_argument("--cascade", default="haarcascadefrontalface.xml")
     parser.add_argument("--scale-factor", type=float, default=1.3)
     parser.add_argument("--min-neighbors", type=int, default=5)
+    parser.add_argument("--min-size", type=parse_min_size, default=(30, 30), metavar="N|GxY",
+                        help="Bundan küçük tespitleri at, ör. 60 ya da 60x80 piksel (varsayılan: 30)")
     parser.add_argument("--iou", type=float, default=0.5, help="TP için IoU eşiği")
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
     parser.add_argument("--worst", type=int, default=0, metavar="N",
@@ -244,6 +250,7 @@ def main() -> None:
         results = sweep(
             load_annotations(args.annotations), args.image_dir, load_cascade(args.cascade),
             _parse_list(args.sweep_scale, float), _parse_list(args.sweep_neighbors, int), args.iou,
+            min_size=args.min_size,
         )
         print(f"{'scale':>6} {'neigh':>6} {'prec':>6} {'rec':>6} {'f1':>6}")
         for r in results:
@@ -260,7 +267,7 @@ def main() -> None:
     metrics = evaluate(
         load_annotations(args.annotations), args.image_dir, load_cascade(args.cascade),
         iou_threshold=args.iou, errors_dir=args.save_errors,
-        scale_factor=args.scale_factor, min_neighbors=args.min_neighbors,
+        scale_factor=args.scale_factor, min_neighbors=args.min_neighbors, min_size=args.min_size,
     )
     print(f"Görüntü: {metrics['images']}  TP: {metrics['tp']}  FP: {metrics['fp']}  FN: {metrics['fn']}")
     print(f"Precision: {metrics['precision']:.3f}  Recall: {metrics['recall']:.3f}  F1: {metrics['f1']:.3f}")

@@ -111,3 +111,27 @@ def test_builtin_eye_cascade_loads():
 def test_missing_eye_cascade_raises():
     with pytest.raises(RuntimeError):
         main.load_eye_cascade("yok_boyle_goz.xml")
+
+
+@pytest.mark.parametrize("text, expected", [("40", (40, 40)), ("40x60", (40, 60)), ("40X60", (40, 60))])
+def test_parse_min_size_accepts_square_and_rectangle(text, expected):
+    assert main.parse_min_size(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "abc", "0", "-5", "40x", "10x20x30", "40x0"])
+def test_parse_min_size_rejects_invalid(text):
+    import argparse
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        main.parse_min_size(text)
+
+
+def test_min_size_filters_out_smaller_detections(cascade):
+    img = cv2.imread(os.path.join(ROOT, "ornek1.png"))
+    faces = main.detect_faces(img, cascade)
+    assert faces
+    smallest = min(min(w, h) for _, _, w, h in faces)
+    bigger = main.detect_faces(img, cascade, min_size=(smallest + 1, smallest + 1))
+    assert all(w > smallest and h > smallest for _, _, w, h in bigger)
+    h, w = img.shape[:2]
+    assert main.detect_faces(img, cascade, min_size=(w + 1, h + 1)) == []
