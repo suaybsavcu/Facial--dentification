@@ -135,3 +135,47 @@ def test_min_size_filters_out_smaller_detections(cascade):
     assert all(w > smallest and h > smallest for _, _, w, h in bigger)
     h, w = img.shape[:2]
     assert main.detect_faces(img, cascade, min_size=(w + 1, h + 1)) == []
+
+
+def _write_video(path, frames, fps=12.0):
+    height, width = frames[0].shape[:2]
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+    if not writer.isOpened():
+        pytest.skip("Bu OpenCV kurulumu mp4v video yazamıyor")
+    for frame in frames:
+        writer.write(frame)
+    writer.release()
+
+
+def test_run_stream_writes_annotated_video_with_same_frames_and_fps(cascade, tmp_path, monkeypatch):
+    sample = cv2.imread(os.path.join(ROOT, "ornek1.png"))
+    sample = cv2.resize(sample, (sample.shape[1] // 2 * 2, sample.shape[0] // 2 * 2))
+    blank = np.zeros_like(sample)
+    src, out = tmp_path / "girdi.mp4", tmp_path / "cikti.mp4"
+    _write_video(src, [sample, blank, sample])
+    monkeypatch.setattr(cv2, "imshow", lambda *a: pytest.fail("--output ile pencere açılmamalı"))
+
+    stats = main.run_stream(str(src), cascade, output=str(out))
+
+    assert stats["frames"] == 3
+    assert stats["frames_with_faces"] <= 2  # boş karede yüz olamaz
+    result = cv2.VideoCapture(str(out))
+    assert result.isOpened()
+    assert int(result.get(cv2.CAP_PROP_FRAME_COUNT)) == 3
+    assert result.get(cv2.CAP_PROP_FPS) == pytest.approx(12.0, abs=0.5)
+    assert int(result.get(cv2.CAP_PROP_FRAME_WIDTH)) == sample.shape[1]
+    result.release()
+
+
+def test_open_video_writer_falls_back_to_30_fps(tmp_path):
+    out = tmp_path / "v.mp4"
+    writer = main.open_video_writer(str(out), 0.0, (64, 48))
+    for _ in range(2):
+        writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+    writer.release()
+    assert cv2.VideoCapture(str(out)).get(cv2.CAP_PROP_FPS) == pytest.approx(30.0, abs=0.5)
+
+
+def test_run_stream_missing_source_exits(cascade, tmp_path):
+    with pytest.raises(SystemExit):
+        main.run_stream(str(tmp_path / "yok.mp4"), cascade, output=str(tmp_path / "o.mp4"))

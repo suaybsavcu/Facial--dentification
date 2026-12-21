@@ -5,6 +5,7 @@ Kullanım:
     python main.py --source video.mp4       # video dosyası
     python main.py --image ornek1.png --output sonuc.png   # tek görüntü
     python main.py --blur                   # yüzleri bulanıklaştır (anonimleştirme)
+    python main.py --source video.mp4 --blur --output anonim.mp4  # anonim videoyu kaydet
     python main.py --eyes                   # yüzlerin içinde gözleri de işaretle
     python main.py --min-size 60            # 60x60 pikselden küçük tespitleri at
 """
@@ -175,38 +176,82 @@ def run_image(path: str, cascade, output: Optional[str], blur: bool = False,
     return len(faces)
 
 
-def run_stream(source: str, cascade, blur: bool = False, eye_cascade=None, **params) -> None:
+def open_video_writer(path: str, fps: float, frame_size: Tuple[int, int]) -> cv2.VideoWriter:
+    """Annotated kareleri yazmak için `mp4v` (MPEG-4) kodlu bir VideoWriter açar.
+
+    `fps` geçersizse (kameralar sıklıkla 0 bildirir) 30 kullanılır. Yazıcı
+    açılamazsa (desteklenmeyen uzantı/codec, yazılamayan klasör) açık hata verir.
+    """
+    fps = fps if fps and fps > 0 else 30.0
+    writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps, frame_size)
+    if not writer.isOpened():
+        raise SystemExit(f"Video dosyası yazılamadı: {path} (ör. .mp4 uzantısı kullanın)")
+    return writer
+
+
+def run_stream(source: str, cascade, blur: bool = False, eye_cascade=None,
+               output: Optional[str] = None, **params) -> dict:
+    """Kamera/video karelerinde yüz tespiti yapar.
+
+    `output` verilmezse sonuç pencerede gösterilir (Q ile çıkılır). Verilirse
+    işaretlenmiş (ve `blur=True` ise anonimleştirilmiş) kareler pencere açmadan bu
+    video dosyasına yazılır; kaynak videonun FPS değeri korunur.
+    Dönüş: `{"frames": işlenen kare, "frames_with_faces": yüz bulunan kare, "max_faces": karedeki en çok yüz}`.
+    """
     # Sayı verilirse kamera index'i, değilse video dosyası olarak aç.
     camera = cv2.VideoCapture(int(source) if source.isdigit() else source)
     if not camera.isOpened():
         raise SystemExit(f"Video kaynağı açılamadı: {source}")
 
+    stats = {"frames": 0, "frames_with_faces": 0, "max_faces": 0}
+    writer = None
     prev = time.time()
-    while True:
-        ret, frame = camera.read()
-        if not ret:  # Kamera görüntü vermezse / video biterse çık
-            break
+    try:
+        while True:
+            ret, frame = camera.read()
+            if not ret:  # Kamera görüntü vermezse / video biterse çık
+                break
 
-        now = time.time()
-        fps = 1.0 / (now - prev) if now > prev else 0.0
-        prev = now
+            now = time.time()
+            fps = 1.0 / (now - prev) if now > prev else 0.0
+            prev = now
 
-        faces = detect_faces(frame, cascade, **params)
-        cv2.imshow("Canli Yuz Tespiti", annotate(frame, faces, fps, blur=blur, eye_cascade=eye_cascade))
+            faces = detect_faces(frame, cascade, **params)
+            stats["frames"] += 1
+            stats["frames_with_faces"] += bool(faces)
+            stats["max_faces"] = max(stats["max_faces"], len(faces))
 
-        # Q tuşuna basılırsa çık
-        if cv2.waitKey(1) & 0xFF == ord("q"):
-            break
+            if output:
+                if writer is None:
+                    height, width = frame.shape[:2]
+                    writer = open_video_writer(output, camera.get(cv2.CAP_PROP_FPS), (width, height))
+                # Dosyaya yazılan videoda anlık işlem FPS'i anlamsız olduğundan gösterilmez.
+                writer.write(annotate(frame, faces, blur=blur, eye_cascade=eye_cascade))
+                continue
 
-    camera.release()
-    cv2.destroyAllWindows()
+            cv2.imshow("Canli Yuz Tespiti", annotate(frame, faces, fps, blur=blur, eye_cascade=eye_cascade))
+            # Q tuşuna basılırsa çık
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+    finally:
+        camera.release()
+        if writer is not None:
+            writer.release()
+        if not output:
+            cv2.destroyAllWindows()
+
+    if output:
+        print(f"{stats['frames']} kare işlendi, {stats['frames_with_faces']} karede yüz bulundu "
+              f"(karede en çok {stats['max_faces']}). Sonuç kaydedildi: {output}")
+    return stats
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Haar Cascade ile yüz tespiti")
     parser.add_argument("--source", default="0", help="Kamera index'i ya da video dosyası (varsayılan: 0)")
     parser.add_argument("--image", help="Kamera yerine tek bir görüntüde tespit yap")
-    parser.add_argument("--output", help="--image ile: sonucu pencere yerine bu dosyaya kaydet")
+    parser.add_argument("--output", help="Sonucu pencere yerine bu dosyaya kaydet: --image ile görüntü, "
+                             "kamera/video ile .mp4 video")
     parser.add_argument("--cascade", default=DEFAULT_CASCADE, help="Haar Cascade XML dosyası")
     parser.add_argument("--scale-factor", type=float, default=1.3)
     parser.add_argument("--min-neighbors", type=int, default=5)
@@ -225,7 +270,8 @@ def main() -> None:
     if args.image:
         run_image(args.image, cascade, args.output, blur=args.blur, eye_cascade=eye_cascade, **params)
     else:
-        run_stream(args.source, cascade, blur=args.blur, eye_cascade=eye_cascade, **params)
+        run_stream(args.source, cascade, blur=args.blur, eye_cascade=eye_cascade,
+                   output=args.output, **params)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * Tek görüntü üzerinde tespit ve sonucu dosyaya kaydetme (`--image`, `--output`)
 * Ekranda yüz sayısı ve FPS gösterimi
 * Yüzleri bulanıklaştırarak anonimleştirme (`--blur`), kamera/video ve tek görüntüde
+* Kamera/video sonucunu pencere yerine `.mp4` dosyasına kaydetme (`--source video.mp4 --output sonuc.mp4`); kaynak FPS korunur, işlenen/yüz bulunan kare sayısı yazdırılır
 * Haar Cascade algoritması ile yüz tespiti
 * Etiketli görüntülerde IoU tabanlı precision / recall / F1 ve doğru tespitlerin ortalama IoU'su (kutu yerleşim kalitesi) değerlendirmesi (`evaluate.py`)
 * Hata görselleştirme: FP/FN içeren görüntüleri renkli kutularla kaydetme (`evaluate.py --save-errors`)
@@ -79,6 +80,7 @@ python main.py --image ornek1.png --output sonuc.png  # tek görüntü, sonucu k
 python main.py --scale-factor 1.1 --min-neighbors 6   # tespit parametreleri
 python main.py --min-size 60                          # 60x60 pikselden küçük tespitleri at (60x80 de olur)
 python main.py --image ornek1.png --blur --output anonim.png  # yüzleri bulanıklaştır
+python main.py --source video.mp4 --blur --output anonim.mp4  # anonimleştirilmiş videoyu kaydet (pencere açılmaz)
 python main.py --image ornek1.png --eyes --output gozler.png  # gözleri de işaretle (yeşil)
 python main.py --eyes --eye-cascade haarcascade_eye.xml       # göz modelini elle ver
 ```
