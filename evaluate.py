@@ -15,6 +15,7 @@ Bir tespit, henüz eşleşmemiş bir etiket kutusuyla IoU >= eşik ise doğru (T
 """
 import argparse
 import json
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -139,6 +140,8 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     TP/FP/FN listesi `per_image` anahtarında döner (hata analizi için).
     `errors_dir` (``names`` ile birlikte) verilirse FP ya da FN içeren her görüntü,
     kutuları renklendirilmiş olarak bu klasöre aynı adla kaydedilir (bkz. ``draw_errors``).
+    `ms_per_image`: yalnızca ``detect_faces`` çağrısının görüntü başına ortalama süresi
+    (ms; okuma ve çizim hariç). Parametre seçiminde hız / doğruluk dengesini görmek içindir.
     """
     from main import detect_faces
 
@@ -151,10 +154,13 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
 
         Path(errors_dir).mkdir(parents=True, exist_ok=True)
     fp = fn = 0
+    detect_seconds = 0.0
     ious: List[float] = []
     per_image = []
     for k, (frame, gts) in enumerate(loaded):
+        t0 = time.perf_counter()
         preds = detect_faces(frame, cascade, **detect_params)
+        detect_seconds += time.perf_counter() - t0
         matched = matched_ious(preds, gts, iou_threshold)
         ious.extend(matched)
         img_fp, img_fn = len(preds) - len(matched), len(gts) - len(matched)
@@ -168,6 +174,7 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     result = summarize(len(ious), fp, fn)
     result["mean_iou"] = sum(ious) / len(ious) if ious else None
     result["images"] = len(loaded)
+    result["ms_per_image"] = 1000.0 * detect_seconds / len(loaded) if loaded else None
     if names is not None:
         result["per_image"] = per_image
     return result
@@ -252,10 +259,12 @@ def main() -> None:
             _parse_list(args.sweep_scale, float), _parse_list(args.sweep_neighbors, int), args.iou,
             min_size=args.min_size,
         )
-        print(f"{'scale':>6} {'neigh':>6} {'prec':>6} {'rec':>6} {'f1':>6}")
+        print(f"{'scale':>6} {'neigh':>6} {'prec':>6} {'rec':>6} {'f1':>6} {'ms/img':>7}")
         for r in results:
+            ms = r["ms_per_image"]
             print(f"{r['scale_factor']:>6.2f} {r['min_neighbors']:>6d} "
-                  f"{r['precision']:>6.3f} {r['recall']:>6.3f} {r['f1']:>6.3f}")
+                  f"{r['precision']:>6.3f} {r['recall']:>6.3f} {r['f1']:>6.3f} "
+                  f"{'n/a' if ms is None else f'{ms:.1f}':>7}")
         best = results[0]
         print(f"En iyi: --scale-factor {best['scale_factor']} --min-neighbors {best['min_neighbors']} (F1={best['f1']:.3f})")
         if args.output_json:
@@ -273,6 +282,10 @@ def main() -> None:
     print(f"Precision: {metrics['precision']:.3f}  Recall: {metrics['recall']:.3f}  F1: {metrics['f1']:.3f}")
     mean_iou = metrics["mean_iou"]
     print(f"TP eşleşmelerinin ortalama IoU'su: {'n/a' if mean_iou is None else f'{mean_iou:.3f}'}")
+    ms = metrics["ms_per_image"]
+    if ms is not None:
+        print(f"Tespit süresi: {ms:.1f} ms/görüntü (~{1000.0 / ms:.0f} FPS)" if ms > 0
+              else "Tespit süresi: < 0.1 ms/görüntü")
     if args.worst > 0:
         worst = worst_images(metrics["per_image"], args.worst)
         print(f"En çok hata yapılan görüntüler ({len(worst)}):" if worst else "Hatalı görüntü yok.")

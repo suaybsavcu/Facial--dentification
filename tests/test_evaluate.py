@@ -208,3 +208,21 @@ def test_save_errors_writes_only_images_with_errors(tmp_path):
     out_dir = tmp_path / "hatalar"
     evaluate(annotations, str(img_dir), _ShiftedCascade(), errors_dir=str(out_dir))
     assert sorted(p.name for p in out_dir.iterdir()) == ["b.png"]
+
+
+def test_evaluate_loaded_reports_detection_time_per_image():
+    pytest.importorskip("cv2")
+    import time as _time
+
+    from evaluate import evaluate_loaded
+
+    class _SlowCascade(_FakeCascade):
+        def detectMultiScale(self, gray, scaleFactor, minNeighbors, minSize):
+            _time.sleep(0.01)
+            return super().detectMultiScale(gray, scaleFactor, minNeighbors, minSize)
+
+    frame = np.zeros((120, 120, 3), dtype=np.uint8)
+    loaded = [(frame, [(10, 10, 40, 40)]), (frame, [(10, 10, 40, 40)])]
+    result = evaluate_loaded(loaded, _SlowCascade(), scale_factor=1.3, min_neighbors=5)
+    assert result["ms_per_image"] >= 10.0
+    assert evaluate_loaded([], _FakeCascade())["ms_per_image"] is None
