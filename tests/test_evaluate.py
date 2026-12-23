@@ -226,3 +226,35 @@ def test_evaluate_loaded_reports_detection_time_per_image():
     result = evaluate_loaded(loaded, _SlowCascade(), scale_factor=1.3, min_neighbors=5)
     assert result["ms_per_image"] >= 10.0
     assert evaluate_loaded([], _FakeCascade())["ms_per_image"] is None
+
+
+def test_metrics_by_iou_drops_true_positives_at_stricter_thresholds():
+    from evaluate import metrics_by_iou
+
+    gts = [(0, 0, 10, 10)]
+    preds = [(5, 0, 10, 10)]  # IoU = 50/150 ≈ 0.33
+    rows = metrics_by_iou([(preds, gts)], [0.5, 0.3])
+    assert [r["iou"] for r in rows] == [0.3, 0.5]
+    assert (rows[0]["tp"], rows[0]["fp"], rows[0]["fn"]) == (1, 0, 0)
+    assert (rows[1]["tp"], rows[1]["fp"], rows[1]["fn"]) == (0, 1, 1)
+    with pytest.raises(ValueError):
+        metrics_by_iou([(preds, gts)], [0.0])
+
+
+def test_evaluate_loaded_reports_by_iou_from_single_detection_pass():
+    pytest.importorskip("cv2")
+    from evaluate import evaluate_loaded
+
+    calls = []
+
+    class _CountingCascade(_FakeCascade):
+        def detectMultiScale(self, gray, scaleFactor, minNeighbors, minSize):
+            calls.append(1)
+            return [(14, 10, 40, 40)]  # etiketle IoU = 36*40 / (2*1600 - 1440) ≈ 0.82
+
+    frame = np.zeros((120, 120, 3), dtype=np.uint8)
+    loaded = [(frame, [(10, 10, 40, 40)])]
+    result = evaluate_loaded(loaded, _CountingCascade(), iou_levels=[0.5, 0.9])
+    assert len(calls) == 1
+    assert [r["f1"] for r in result["by_iou"]] == [1.0, 0.0]
+    assert "by_iou" not in evaluate_loaded(loaded, _CountingCascade())

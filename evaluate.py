@@ -7,6 +7,7 @@ Kullanım:
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --worst 5
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --save-errors hatalar/
+    python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --iou-levels 0.3,0.5,0.7
 
 Etiket dosyası biçimi (kutular piksel cinsinden x, y, w, h):
     [{"file": "aile.jpg", "boxes": [[34, 50, 80, 80], [200, 48, 76, 76]]}, ...]
@@ -131,6 +132,7 @@ def load_images(annotations: List[dict], image_dir: str) -> Tuple[List[Tuple[obj
 
 def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_threshold: float = 0.5,
                     names: Optional[Sequence[str]] = None, errors_dir: Optional[str] = None,
+                    iou_levels: Optional[Sequence[float]] = None,
                     **detect_params) -> Dict[str, float]:
     """Önceden okunmuş görüntülerde tespit yapıp toplam metrikleri döndürür.
 
@@ -142,6 +144,8 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     kutuları renklendirilmiş olarak bu klasöre aynı adla kaydedilir (bkz. ``draw_errors``).
     `ms_per_image`: yalnızca ``detect_faces`` çağrısının görüntü başına ortalama süresi
     (ms; okuma ve çizim hariç). Parametre seçiminde hız / doğruluk dengesini görmek içindir.
+    `iou_levels` verilirse aynı tespitler bu IoU eşiklerinde de puanlanır ve sonuçlar
+    `by_iou` anahtarında döner (bkz. ``metrics_by_iou``); tespit yalnızca bir kez yapılır.
     """
     from main import detect_faces
 
@@ -157,10 +161,13 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     detect_seconds = 0.0
     ious: List[float] = []
     per_image = []
+    all_pairs: List[Tuple[List[Box], List[Box]]] = []
     for k, (frame, gts) in enumerate(loaded):
         t0 = time.perf_counter()
         preds = detect_faces(frame, cascade, **detect_params)
         detect_seconds += time.perf_counter() - t0
+        if iou_levels:
+            all_pairs.append((list(preds), list(gts)))
         matched = matched_ious(preds, gts, iou_threshold)
         ious.extend(matched)
         img_fp, img_fn = len(preds) - len(matched), len(gts) - len(matched)
@@ -175,9 +182,33 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     result["mean_iou"] = sum(ious) / len(ious) if ious else None
     result["images"] = len(loaded)
     result["ms_per_image"] = 1000.0 * detect_seconds / len(loaded) if loaded else None
+    if iou_levels:
+        result["by_iou"] = metrics_by_iou(all_pairs, iou_levels)
     if names is not None:
         result["per_image"] = per_image
     return result
+
+
+def metrics_by_iou(pairs: Sequence[Tuple[Sequence[Box], Sequence[Box]]],
+                   thresholds: Sequence[float]) -> List[Dict[str, float]]:
+    """Aynı (tahminler, etiketler) çiftlerini birden çok IoU eşiğinde puanlar.
+
+    Eşik yükseldikçe F1'in ne kadar düştüğü kutu yerleşiminin hassasiyetini gösterir:
+    0.3'te iyi, 0.7'de kötüyse dedektör yüzü buluyor ama kutuyu kaydırıyordur.
+    Döndürür: eşiğe göre artan sırada [{"iou": t, "tp", "fp", "fn", "precision", "recall", "f1"}, ...].
+    """
+    rows = []
+    for t in sorted(thresholds):
+        if not 0.0 < t <= 1.0:
+            raise ValueError(f"IoU eşiği (0, 1] aralığında olmalı, verilen: {t}")
+        tp = fp = fn = 0
+        for preds, gts in pairs:
+            img_tp, img_fp, img_fn = match_boxes(preds, gts, t)
+            tp, fp, fn = tp + img_tp, fp + img_fp, fn + img_fn
+        row = {"iou": t}
+        row.update(summarize(tp, fp, fn))
+        rows.append(row)
+    return rows
 
 
 def worst_images(per_image: List[dict], n: int) -> List[dict]:
@@ -187,16 +218,18 @@ def worst_images(per_image: List[dict], n: int) -> List[dict]:
 
 
 def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: float = 0.5,
-             errors_dir: Optional[str] = None, **detect_params) -> Dict[str, float]:
+             errors_dir: Optional[str] = None, iou_levels: Optional[Sequence[float]] = None,
+             **detect_params) -> Dict[str, float]:
     """Tüm görüntülerde tespit yapıp toplam precision / recall / F1 döndürür.
 
     `errors_dir` verilirse hatalı görüntüler renklendirilmiş kutularla oraya kaydedilir.
+    `iou_levels` verilirse ek IoU eşiklerindeki metrikler `by_iou` anahtarında döner.
     """
     loaded, skipped = load_images(annotations, image_dir)
     skipped_set = set(skipped)
     names = [item["file"] for item in annotations if item["file"] not in skipped_set]
     result = evaluate_loaded(loaded, cascade, iou_threshold, names=names, errors_dir=errors_dir,
-                             **detect_params)
+                             iou_levels=iou_levels, **detect_params)
     result["skipped"] = skipped
     return result
 
@@ -239,6 +272,9 @@ def main() -> None:
     parser.add_argument("--min-size", type=parse_min_size, default=(30, 30), metavar="N|GxY",
                         help="Bundan küçük tespitleri at, ör. 60 ya da 60x80 piksel (varsayılan: 30)")
     parser.add_argument("--iou", type=float, default=0.5, help="TP için IoU eşiği")
+    parser.add_argument("--iou-levels", default=None, metavar="T1,T2,...",
+                        help="Aynı tespitleri bu IoU eşiklerinde de puanla, ör. 0.3,0.5,0.7 "
+                             "(kutu yerleşim hassasiyeti)")
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
     parser.add_argument("--worst", type=int, default=0, metavar="N",
                         help="En çok FP + FN yapılan N görüntüyü listele (hata analizi)")
@@ -250,6 +286,11 @@ def main() -> None:
     parser.add_argument("--sweep-scale", default="1.05,1.1,1.2,1.3", help="Virgülle ayrılmış scaleFactor değerleri")
     parser.add_argument("--sweep-neighbors", default="3,4,5,6,8", help="Virgülle ayrılmış minNeighbors değerleri")
     args = parser.parse_args()
+    iou_levels = _parse_list(args.iou_levels, float) if args.iou_levels else None
+    if iou_levels and any(not 0.0 < t <= 1.0 for t in iou_levels):
+        parser.error("--iou-levels değerleri (0, 1] aralığında olmalı")
+    if iou_levels and args.sweep:
+        parser.error("--iou-levels --sweep ile birlikte kullanılamaz")
 
     from main import load_cascade
 
@@ -275,7 +316,7 @@ def main() -> None:
 
     metrics = evaluate(
         load_annotations(args.annotations), args.image_dir, load_cascade(args.cascade),
-        iou_threshold=args.iou, errors_dir=args.save_errors,
+        iou_threshold=args.iou, errors_dir=args.save_errors, iou_levels=iou_levels,
         scale_factor=args.scale_factor, min_neighbors=args.min_neighbors, min_size=args.min_size,
     )
     print(f"Görüntü: {metrics['images']}  TP: {metrics['tp']}  FP: {metrics['fp']}  FN: {metrics['fn']}")
@@ -286,6 +327,10 @@ def main() -> None:
     if ms is not None:
         print(f"Tespit süresi: {ms:.1f} ms/görüntü (~{1000.0 / ms:.0f} FPS)" if ms > 0
               else "Tespit süresi: < 0.1 ms/görüntü")
+    if iou_levels:
+        print(f"{'IoU':>5} {'prec':>6} {'rec':>6} {'f1':>6}")
+        for r in metrics["by_iou"]:
+            print(f"{r['iou']:>5.2f} {r['precision']:>6.3f} {r['recall']:>6.3f} {r['f1']:>6.3f}")
     if args.worst > 0:
         worst = worst_images(metrics["per_image"], args.worst)
         print(f"En çok hata yapılan görüntüler ({len(worst)}):" if worst else "Hatalı görüntü yok.")
