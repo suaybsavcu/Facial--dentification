@@ -8,6 +8,7 @@ Kullanım:
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --worst 5
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --save-errors hatalar/
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --iou-levels 0.3,0.5,0.7
+    python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --size-bins 48,96
 
 Etiket dosyası biçimi (kutular piksel cinsinden x, y, w, h):
     [{"file": "aile.jpg", "boxes": [[34, 50, 80, 80], [200, 48, 76, 76]]}, ...]
@@ -21,6 +22,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 Box = Tuple[int, int, int, int]
+
+# Yüz boyutu (sqrt(w*h) piksel) grup sınırları: küçük / orta / büyük
+DEFAULT_SIZE_BINS = (48, 96)
 
 
 def iou(a: Sequence[float], b: Sequence[float]) -> float:
@@ -133,6 +137,7 @@ def load_images(annotations: List[dict], image_dir: str) -> Tuple[List[Tuple[obj
 def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_threshold: float = 0.5,
                     names: Optional[Sequence[str]] = None, errors_dir: Optional[str] = None,
                     iou_levels: Optional[Sequence[float]] = None,
+                    size_bins: Sequence[float] = DEFAULT_SIZE_BINS,
                     **detect_params) -> Dict[str, float]:
     """Önceden okunmuş görüntülerde tespit yapıp toplam metrikleri döndürür.
 
@@ -146,6 +151,8 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     (ms; okuma ve çizim hariç). Parametre seçiminde hız / doğruluk dengesini görmek içindir.
     `iou_levels` verilirse aynı tespitler bu IoU eşiklerinde de puanlanır ve sonuçlar
     `by_iou` anahtarında döner (bkz. ``metrics_by_iou``); tespit yalnızca bir kez yapılır.
+    `recall_by_size`: etiketli yüzlerin `size_bins` sınırlarına göre boyut gruplarındaki
+    recall değerleri (bkz. ``recall_by_size``).
     """
     from main import detect_faces
 
@@ -160,6 +167,7 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     fp = fn = 0
     detect_seconds = 0.0
     ious: List[float] = []
+    sized_faces: List[Tuple[float, bool]] = []
     per_image = []
     all_pairs: List[Tuple[List[Box], List[Box]]] = []
     for k, (frame, gts) in enumerate(loaded):
@@ -168,8 +176,11 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
         detect_seconds += time.perf_counter() - t0
         if iou_levels:
             all_pairs.append((list(preds), list(gts)))
-        matched = matched_ious(preds, gts, iou_threshold)
+        pairs = match_pairs(preds, gts, iou_threshold)
+        matched = [score for _, _, score in pairs]
         ious.extend(matched)
+        found_gts = {j for _, j, _ in pairs}
+        sized_faces.extend((face_size(g), j in found_gts) for j, g in enumerate(gts))
         img_fp, img_fn = len(preds) - len(matched), len(gts) - len(matched)
         fp += img_fp
         fn += img_fn
@@ -182,6 +193,7 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     result["mean_iou"] = sum(ious) / len(ious) if ious else None
     result["images"] = len(loaded)
     result["ms_per_image"] = 1000.0 * detect_seconds / len(loaded) if loaded else None
+    result["recall_by_size"] = recall_by_size(sized_faces, size_bins)
     if iou_levels:
         result["by_iou"] = metrics_by_iou(all_pairs, iou_levels)
     if names is not None:
@@ -211,6 +223,34 @@ def metrics_by_iou(pairs: Sequence[Tuple[Sequence[Box], Sequence[Box]]],
     return rows
 
 
+def face_size(box: Sequence[float]) -> float:
+    """Kutunun boyutu: alanın karekökü (piksel). Dikdörtgen kutuları tek sayıya indirir."""
+    return (max(0.0, box[2]) * max(0.0, box[3])) ** 0.5
+
+
+def recall_by_size(faces: Sequence[Tuple[float, bool]],
+                   edges: Sequence[float] = DEFAULT_SIZE_BINS) -> List[Dict[str, object]]:
+    """Etiketli yüzleri boyuta göre gruplayıp her grupta recall hesaplar.
+
+    `faces`: [(yüz_boyutu, bulundu_mu), ...] (boyut: ``face_size``). `edges` artan sınırlar;
+    ör. (48, 96) -> [0, 48), [48, 96), [96, inf). Haar Cascade küçük yüzleri sık kaçırır;
+    bu tablo kaçırılan yüzlerin boyuttan mı kaynaklandığını gösterir.
+    Döndürür: [{"range", "min", "max", "faces", "found", "recall"}, ...]; boş grupta recall None.
+    """
+    edges = list(edges)
+    if any(e <= 0 for e in edges) or edges != sorted(set(edges)):
+        raise ValueError(f"Boyut sınırları pozitif ve kesin artan olmalı, verilen: {edges}")
+    bounds = [0.0] + [float(e) for e in edges] + [float("inf")]
+    rows = []
+    for lo, hi in zip(bounds[:-1], bounds[1:]):
+        hits = [found for size, found in faces if lo <= size < hi]
+        label = f"<{hi:g}" if lo == 0 else (f">={lo:g}" if hi == float("inf") else f"{lo:g}-{hi:g}")
+        rows.append({"range": label, "min": lo, "max": None if hi == float("inf") else hi,
+                     "faces": len(hits), "found": sum(hits),
+                     "recall": sum(hits) / len(hits) if hits else None})
+    return rows
+
+
 def worst_images(per_image: List[dict], n: int) -> List[dict]:
     """En çok hata (FP + FN) yapılan `n` görüntüyü döndürür; hatasız görüntüler dahil edilmez."""
     with_errors = [r for r in per_image if r["fp"] + r["fn"] > 0]
@@ -219,7 +259,7 @@ def worst_images(per_image: List[dict], n: int) -> List[dict]:
 
 def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: float = 0.5,
              errors_dir: Optional[str] = None, iou_levels: Optional[Sequence[float]] = None,
-             **detect_params) -> Dict[str, float]:
+             size_bins: Sequence[float] = DEFAULT_SIZE_BINS, **detect_params) -> Dict[str, float]:
     """Tüm görüntülerde tespit yapıp toplam precision / recall / F1 döndürür.
 
     `errors_dir` verilirse hatalı görüntüler renklendirilmiş kutularla oraya kaydedilir.
@@ -229,7 +269,7 @@ def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: fl
     skipped_set = set(skipped)
     names = [item["file"] for item in annotations if item["file"] not in skipped_set]
     result = evaluate_loaded(loaded, cascade, iou_threshold, names=names, errors_dir=errors_dir,
-                             iou_levels=iou_levels, **detect_params)
+                             iou_levels=iou_levels, size_bins=size_bins, **detect_params)
     result["skipped"] = skipped
     return result
 
@@ -275,6 +315,9 @@ def main() -> None:
     parser.add_argument("--iou-levels", default=None, metavar="T1,T2,...",
                         help="Aynı tespitleri bu IoU eşiklerinde de puanla, ör. 0.3,0.5,0.7 "
                              "(kutu yerleşim hassasiyeti)")
+    parser.add_argument("--size-bins", default="48,96", metavar="S1,S2,...",
+                        help="Yüz boyutu (sqrt(w*h) piksel) grup sınırları; her grupta recall yazdırılır "
+                             "(varsayılan: 48,96 -> küçük / orta / büyük)")
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
     parser.add_argument("--worst", type=int, default=0, metavar="N",
                         help="En çok FP + FN yapılan N görüntüyü listele (hata analizi)")
@@ -289,6 +332,11 @@ def main() -> None:
     iou_levels = _parse_list(args.iou_levels, float) if args.iou_levels else None
     if iou_levels and any(not 0.0 < t <= 1.0 for t in iou_levels):
         parser.error("--iou-levels değerleri (0, 1] aralığında olmalı")
+    try:
+        size_bins = _parse_list(args.size_bins, float)
+        recall_by_size([], size_bins)
+    except ValueError as exc:
+        parser.error(f"--size-bins: {exc}")
     if iou_levels and args.sweep:
         parser.error("--iou-levels --sweep ile birlikte kullanılamaz")
 
@@ -316,7 +364,7 @@ def main() -> None:
 
     metrics = evaluate(
         load_annotations(args.annotations), args.image_dir, load_cascade(args.cascade),
-        iou_threshold=args.iou, errors_dir=args.save_errors, iou_levels=iou_levels,
+        iou_threshold=args.iou, errors_dir=args.save_errors, iou_levels=iou_levels, size_bins=size_bins,
         scale_factor=args.scale_factor, min_neighbors=args.min_neighbors, min_size=args.min_size,
     )
     print(f"Görüntü: {metrics['images']}  TP: {metrics['tp']}  FP: {metrics['fp']}  FN: {metrics['fn']}")
@@ -331,6 +379,10 @@ def main() -> None:
         print(f"{'IoU':>5} {'prec':>6} {'rec':>6} {'f1':>6}")
         for r in metrics["by_iou"]:
             print(f"{r['iou']:>5.2f} {r['precision']:>6.3f} {r['recall']:>6.3f} {r['f1']:>6.3f}")
+    print("Yüz boyutuna göre recall:")
+    for r in metrics["recall_by_size"]:
+        rec = "n/a" if r["recall"] is None else f"{r['recall']:.3f}"
+        print(f"  {r['range']:>8} px: {r['found']}/{r['faces']}  recall={rec}")
     if args.worst > 0:
         worst = worst_images(metrics["per_image"], args.worst)
         print(f"En çok hata yapılan görüntüler ({len(worst)}):" if worst else "Hatalı görüntü yok.")

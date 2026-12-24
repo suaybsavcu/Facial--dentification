@@ -258,3 +258,36 @@ def test_evaluate_loaded_reports_by_iou_from_single_detection_pass():
     assert len(calls) == 1
     assert [r["f1"] for r in result["by_iou"]] == [1.0, 0.0]
     assert "by_iou" not in evaluate_loaded(loaded, _CountingCascade())
+
+
+def test_face_size_and_recall_by_size_buckets():
+    from evaluate import face_size, recall_by_size
+
+    assert face_size((0, 0, 40, 40)) == pytest.approx(40.0)
+    assert face_size((0, 0, 20, 80)) == pytest.approx(40.0)
+    rows = recall_by_size([(30, False), (40, True), (60, True), (120, False)], (48, 96))
+    assert [r["range"] for r in rows] == ["<48", "48-96", ">=96"]
+    assert [(r["found"], r["faces"]) for r in rows] == [(1, 2), (1, 1), (0, 1)]
+    assert rows[0]["recall"] == pytest.approx(0.5) and rows[2]["max"] is None
+    assert recall_by_size([], (48,))[0]["recall"] is None
+
+
+@pytest.mark.parametrize("edges", [(96, 48), (0, 48), (48, 48)])
+def test_recall_by_size_rejects_bad_edges(edges):
+    from evaluate import recall_by_size
+
+    with pytest.raises(ValueError):
+        recall_by_size([], edges)
+
+
+def test_evaluate_reports_recall_by_size(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((200, 200, 3), dtype=np.uint8))
+    # _ShiftedCascade yalnızca 40 px yüzü bulur; 100 px yüz kaçırılır
+    annotations = [{"file": "a.png", "boxes": [[10, 10, 40, 40], [80, 80, 100, 100]]}]
+    metrics = evaluate(annotations, str(tmp_path), _ShiftedCascade(), size_bins=(48, 96))
+    by_size = {r["range"]: r for r in metrics["recall_by_size"]}
+    assert by_size["<48"]["recall"] == pytest.approx(1.0)
+    assert by_size["48-96"]["recall"] is None
+    assert by_size[">=96"]["recall"] == 0.0

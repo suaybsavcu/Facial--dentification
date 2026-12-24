@@ -16,6 +16,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * Haar Cascade algoritması ile yüz tespiti
 * Etiketli görüntülerde IoU tabanlı precision / recall / F1 ve doğru tespitlerin ortalama IoU'su (kutu yerleşim kalitesi) değerlendirmesi (`evaluate.py`)
 * Birden çok IoU eşiğinde (ör. 0.3 / 0.5 / 0.7) tek geçişte metrik tablosu (`evaluate.py --iou-levels`)
+* Yüz boyutuna göre recall (küçük / orta / büyük yüz; `evaluate.py --size-bins`)
 * Hata görselleştirme: FP/FN içeren görüntüleri renkli kutularla kaydetme (`evaluate.py --save-errors`)
 * Minimum yüz boyutu filtresi (`--min-size N` ya da `GxY`, varsayılan 30): küçük yanlış pozitifleri azaltır, `main.py` ve `evaluate.py`'de
 * `scaleFactor` × `minNeighbors` parametre taraması, F1'e göre sıralı tablo (`evaluate.py --sweep`)
@@ -103,13 +104,14 @@ python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --save-e
 
 # Aynı tespitleri birden çok IoU eşiğinde puanla (kutu yerleşim hassasiyeti)
 python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --iou-levels 0.3,0.5,0.7
+python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --size-bins 48,96
 
 # Parametre taraması: her kombinasyon için precision / recall / F1, en iyisi en üstte
 python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --sweep \
     --sweep-scale 1.05,1.1,1.2,1.3 --sweep-neighbors 3,4,5,6,8 --output-json sweep.json
 ```
 
-`etiketler.json` biçimi (kutular `x, y, w, h` piksel): `[{"file": "aile.jpg", "boxes": [[34, 50, 80, 80]]}]`. Bir tespit, eşleşmemiş bir etiketle IoU ≥ eşik ise doğru sayılır. Çıktıdaki `mean_iou`, doğru eşleşmelerin ortalama IoU'sudur; recall iyi ama `mean_iou` düşükse kutular yüzü kaymış ya da gereğinden geniş çiziyordur (hiç TP yoksa `n/a` / JSON'da `null`). `ms_per_image`, yalnızca tespit çağrısının görüntü başına ortalama süresidir (okuma/çizim hariç); `--sweep` tablosunda `ms/img` sütunu olarak da görünür, böylece daha küçük `scaleFactor` ile gelen F1 artışının hız maliyeti görülebilir. JSON çıktısındaki `per_image` görüntü bazlı TP/FP/FN sayılarını içerir; `--worst N` en çok hata yapılan N görüntüyü yazdırır; `--save-errors DIR` FP ya da FN içeren her görüntüyü kutuları renklendirilmiş olarak (mavi = doğru tespit, kırmızı = yanlış tespit, sarı = kaçırılan yüz) aynı dosya adıyla `DIR` klasörüne kaydeder. `--iou-levels 0.3,0.5,0.7` tespiti bir kez yapıp her eşikte precision / recall / F1 tablosu yazdırır (JSON'da `by_iou`); eşik yükseldikçe F1 sert düşüyorsa dedektör yüzü buluyor ama kutuyu kaydırıyordur. `--sweep` görüntüleri bir kez okuyup tüm kombinasyonları dener (`--min-size` taramada sabit tutulur). Aynı veride hem ayar seçip hem sonuç raporlamak iyimser olur; seçilen ayarı ayrı bir test kümesinde tekrar ölçün.
+`etiketler.json` biçimi (kutular `x, y, w, h` piksel): `[{"file": "aile.jpg", "boxes": [[34, 50, 80, 80]]}]`. Bir tespit, eşleşmemiş bir etiketle IoU ≥ eşik ise doğru sayılır. Çıktıdaki `mean_iou`, doğru eşleşmelerin ortalama IoU'sudur; recall iyi ama `mean_iou` düşükse kutular yüzü kaymış ya da gereğinden geniş çiziyordur (hiç TP yoksa `n/a` / JSON'da `null`). `ms_per_image`, yalnızca tespit çağrısının görüntü başına ortalama süresidir (okuma/çizim hariç); `--sweep` tablosunda `ms/img` sütunu olarak da görünür, böylece daha küçük `scaleFactor` ile gelen F1 artışının hız maliyeti görülebilir. JSON çıktısındaki `per_image` görüntü bazlı TP/FP/FN sayılarını içerir; `--worst N` en çok hata yapılan N görüntüyü yazdırır; `--save-errors DIR` FP ya da FN içeren her görüntüyü kutuları renklendirilmiş olarak (mavi = doğru tespit, kırmızı = yanlış tespit, sarı = kaçırılan yüz) aynı dosya adıyla `DIR` klasörüne kaydeder. `--iou-levels 0.3,0.5,0.7` tespiti bir kez yapıp her eşikte precision / recall / F1 tablosu yazdırır (JSON'da `by_iou`); eşik yükseldikçe F1 sert düşüyorsa dedektör yüzü buluyor ama kutuyu kaydırıyordur. Çıktı ayrıca etiketli yüzleri boyutlarına (`sqrt(w*h)` piksel) göre gruplayıp her grupta recall yazdırır (JSON'da `recall_by_size`); sınırlar `--size-bins` ile verilir (varsayılan `48,96` → <48, 48-96, ≥96). Kaçırılan yüzler küçük grupta toplanıyorsa `--min-size` ya da `scaleFactor` ayarına bakılmalıdır. `--sweep` görüntüleri bir kez okuyup tüm kombinasyonları dener (`--min-size` taramada sabit tutulur). Aynı veride hem ayar seçip hem sonuç raporlamak iyimser olur; seçilen ayarı ayrı bir test kümesinde tekrar ölçün.
 
 Testler (kamera gerekmez):
 
