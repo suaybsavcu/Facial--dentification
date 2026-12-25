@@ -72,6 +72,36 @@ def parse_min_size(text: str) -> Tuple[int, int]:
     return (sizes[0], sizes[-1])
 
 
+def parse_scale_factor(text: str) -> float:
+    """`--scale-factor` değerini doğrular: 1.0'dan büyük bir sayı olmalı.
+
+    OpenCV `detectMultiScale` scaleFactor <= 1 için anlaşılması zor bir
+    assertion hatasıyla çöker; bu yüzden değer argparse aşamasında reddedilir.
+    """
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"scale-factor bir sayı olmalı, verilen: {text!r}") from None
+    if not value > 1.0:  # NaN da reddedilir
+        raise argparse.ArgumentTypeError(f"scale-factor 1.0'dan büyük olmalı (ör. 1.1), verilen: {text!r}")
+    return value
+
+
+def parse_min_neighbors(text: str) -> int:
+    """`--min-neighbors` değerini doğrular: 0 ya da pozitif tam sayı olmalı.
+
+    Negatif değer OpenCV'de hata vermez ama tespitler gruplanmadan döner
+    (tek yüz için onlarca kutu); sessiz yanlış sonuç yerine açık hata verilir.
+    """
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"min-neighbors tam sayı olmalı, verilen: {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"min-neighbors negatif olamaz, verilen: {text!r}")
+    return value
+
+
 def load_eye_cascade(path: Optional[str] = None) -> cv2.CascadeClassifier:
     """Göz modeli: verilen dosya, yoksa OpenCV ile gelen `haarcascade_eye.xml`.
 
@@ -253,8 +283,10 @@ def main() -> None:
     parser.add_argument("--output", help="Sonucu pencere yerine bu dosyaya kaydet: --image ile görüntü, "
                              "kamera/video ile .mp4 video")
     parser.add_argument("--cascade", default=DEFAULT_CASCADE, help="Haar Cascade XML dosyası")
-    parser.add_argument("--scale-factor", type=float, default=1.3)
-    parser.add_argument("--min-neighbors", type=int, default=5)
+    parser.add_argument("--scale-factor", type=parse_scale_factor, default=1.3,
+                        help="Her ölçek adımındaki küçültme oranı, > 1.0 (varsayılan: 1.3)")
+    parser.add_argument("--min-neighbors", type=parse_min_neighbors, default=5,
+                        help="Bir tespitin tutulması için gereken komşu sayısı, >= 0 (varsayılan: 5)")
     parser.add_argument("--min-size", type=parse_min_size, default=(30, 30), metavar="N|GxY",
                         help="Bundan küçük tespitleri at, ör. 60 ya da 60x80 piksel (varsayılan: 30)")
     parser.add_argument("--blur", action="store_true", help="Bulunan yüzleri bulanıklaştır (anonimleştirme)")

@@ -301,14 +301,16 @@ def _parse_list(text: str, cast):
 
 
 def main() -> None:
-    from main import parse_min_size
+    from main import parse_min_neighbors, parse_min_size, parse_scale_factor
 
     parser = argparse.ArgumentParser(description="Haar Cascade yüz tespiti değerlendirmesi")
     parser.add_argument("--annotations", required=True, help="Etiket JSON dosyası")
     parser.add_argument("--image-dir", required=True, help="Görüntülerin bulunduğu klasör")
     parser.add_argument("--cascade", default="haarcascadefrontalface.xml")
-    parser.add_argument("--scale-factor", type=float, default=1.3)
-    parser.add_argument("--min-neighbors", type=int, default=5)
+    parser.add_argument("--scale-factor", type=parse_scale_factor, default=1.3,
+                        help="Her ölçek adımındaki küçültme oranı, > 1.0 (varsayılan: 1.3)")
+    parser.add_argument("--min-neighbors", type=parse_min_neighbors, default=5,
+                        help="Bir tespitin tutulması için gereken komşu sayısı, >= 0 (varsayılan: 5)")
     parser.add_argument("--min-size", type=parse_min_size, default=(30, 30), metavar="N|GxY",
                         help="Bundan küçük tespitleri at, ör. 60 ya da 60x80 piksel (varsayılan: 30)")
     parser.add_argument("--iou", type=float, default=0.5, help="TP için IoU eşiği")

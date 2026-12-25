@@ -140,6 +140,7 @@ python -m pytest -q
 
 * Haar Cascade algoritması **gri görüntü** üzerinde çalışır
 * `scaleFactor`, `minNeighbors` ve `minSize` (`--min-size`) parametreleri doğruluk ve performansı doğrudan etkiler
+* `--scale-factor` 1.0'dan büyük, `--min-neighbors` 0 ya da pozitif tam sayı olmalıdır; geçersiz değerler (`main.py` ve `evaluate.py`'de) OpenCV çalışmadan açık bir argparse hatasıyla reddedilir (aksi halde `scaleFactor=1.0` OpenCV assertion hatasıyla çöker, negatif `minNeighbors` ise kutuları gruplamadan onlarca yanlış tespit döndürür)
 * Bu yöntem, derin öğrenme tabanlı modellere göre daha basit ancak oldukça hızlıdır
 
 ---

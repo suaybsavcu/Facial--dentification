@@ -126,6 +126,47 @@ def test_parse_min_size_rejects_invalid(text):
         main.parse_min_size(text)
 
 
+@pytest.mark.parametrize("text, expected", [("1.1", 1.1), ("1.3", 1.3), ("2", 2.0)])
+def test_parse_scale_factor_accepts_values_above_one(text, expected):
+    assert main.parse_scale_factor(text) == expected
+
+
+@pytest.mark.parametrize("text", ["1", "1.0", "0.9", "-1.2", "abc", "", "nan"])
+def test_parse_scale_factor_rejects_values_opencv_cannot_use(text):
+    import argparse
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        main.parse_scale_factor(text)
+
+
+def test_parse_min_neighbors_accepts_zero_and_positive():
+    assert main.parse_min_neighbors("0") == 0
+    assert main.parse_min_neighbors("6") == 6
+
+
+@pytest.mark.parametrize("text", ["-1", "2.5", "abc", ""])
+def test_parse_min_neighbors_rejects_invalid(text):
+    import argparse
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        main.parse_min_neighbors(text)
+
+
+@pytest.mark.parametrize("script", ["main.py", "evaluate.py"])
+def test_cli_rejects_scale_factor_of_one_before_running_opencv(script):
+    import subprocess
+    import sys
+
+    args = [sys.executable, os.path.join(ROOT, script), "--scale-factor", "1.0"]
+    if script == "evaluate.py":
+        args += ["--annotations", "yok.json", "--image-dir", "."]
+    else:
+        args += ["--image", os.path.join(ROOT, "ornek1.png"), "--output", "unused.png"]
+    proc = subprocess.run(args, capture_output=True, text=True, cwd=ROOT)
+    assert proc.returncode == 2  # argparse kullanım hatası, cv2.error değil
+    assert "scale-factor" in proc.stderr
+
+
 def test_min_size_filters_out_smaller_detections(cascade):
     img = cv2.imread(os.path.join(ROOT, "ornek1.png"))
     faces = main.detect_faces(img, cascade)
