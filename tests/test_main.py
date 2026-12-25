@@ -244,3 +244,10 @@ def test_write_image_round_trips_and_reports_failures(tmp_path):
     for bad in (tmp_path / "yok" / "a.png", tmp_path / "uzantisiz", tmp_path / "a.xyz"):
         with pytest.raises(SystemExit, match="kaydedilemedi"):
             main.write_image(str(bad), frame)
+
+
+def test_broken_eye_cascade_gives_a_clear_error(tmp_path):
+    broken = tmp_path / "goz.xml"
+    broken.write_text("<bozuk", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="yüklenemedi"):
+        main.load_eye_cascade(str(broken))

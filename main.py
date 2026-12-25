@@ -111,7 +111,10 @@ def load_eye_cascade(path: Optional[str] = None) -> cv2.CascadeClassifier:
     path = path or os.path.join(cv2.data.haarcascades, EYE_CASCADE)
     if not os.path.isfile(path):
         raise RuntimeError(f"Göz cascade dosyası bulunamadı: {path} (--eye-cascade ile yol verin)")
-    cascade = cv2.CascadeClassifier(path)
+    try:
+        cascade = cv2.CascadeClassifier(path)
+    except (cv2.error, SystemError) as exc:  # bozuk XML bazı sürümlerde istisna fırlatır
+        raise RuntimeError(f"Göz cascade modeli yüklenemedi: {path}") from exc
     if cascade.empty():
         raise RuntimeError(f"Göz cascade modeli yüklenemedi: {path}")
     return cascade
