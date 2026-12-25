@@ -234,3 +234,13 @@ def test_read_image_returns_none_for_missing_or_invalid_files(tmp_path):
     empty = tmp_path / "bos.png"
     empty.write_bytes(b"")
     assert [main.read_image(str(p)) for p in (tmp_path / "yok.png", broken, empty)] == [None] * 3
+
+
+def test_write_image_round_trips_and_reports_failures(tmp_path):
+    frame = np.full((8, 6, 3), 90, np.uint8)
+    target = tmp_path / "sonuç.png"
+    main.write_image(str(target), frame)
+    assert (main.read_image(str(target)) == frame).all()
+    for bad in (tmp_path / "yok" / "a.png", tmp_path / "uzantisiz", tmp_path / "a.xyz"):
+        with pytest.raises(SystemExit, match="kaydedilemedi"):
+            main.write_image(str(bad), frame)

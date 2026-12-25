@@ -200,6 +200,19 @@ def read_image(path: str) -> Optional[np.ndarray]:
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
 
 
+def write_image(path: str, frame: np.ndarray) -> None:
+    """Görüntüyü kaydeder; `cv2.imwrite` hatada sessizce False döndüğü için açık hata verir."""
+    extension = os.path.splitext(path)[1]
+    try:
+        ok, data = cv2.imencode(extension, frame)
+        if ok:
+            data.tofile(path)
+    except (cv2.error, OSError) as exc:
+        raise SystemExit(f"Görüntü kaydedilemedi: {path} ({exc})") from exc
+    if not ok:
+        raise SystemExit(f"Görüntü kaydedilemedi: {path}")
+
+
 def run_image(path: str, cascade, output: Optional[str], blur: bool = False,
               eye_cascade=None, **params) -> int:
     frame = read_image(path)
@@ -209,7 +222,7 @@ def run_image(path: str, cascade, output: Optional[str], blur: bool = False,
     print(f"{path}: {len(faces)} yüz bulundu")
     annotate(frame, faces, blur=blur, eye_cascade=eye_cascade)
     if output:
-        cv2.imwrite(output, frame)
+        write_image(output, frame)
         print(f"Sonuç kaydedildi: {output}")
     else:
         cv2.imshow("Yuz Tespiti", frame)
