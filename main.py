@@ -188,9 +188,21 @@ def annotate(frame: np.ndarray, faces: Sequence[Box], fps: Optional[float] = Non
     return draw_faces(frame, faces, fps)
 
 
+def read_image(path: str) -> Optional[np.ndarray]:
+    """`cv2.imread` yerine kullanılır: Windows'ta "yüz.jpg" gibi ASCII dışı yolları da açar.
+
+    Dosya yoksa ya da görüntü değilse `cv2.imread` gibi None döner.
+    """
+    try:
+        data = np.fromfile(path, dtype=np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+
+
 def run_image(path: str, cascade, output: Optional[str], blur: bool = False,
               eye_cascade=None, **params) -> int:
-    frame = cv2.imread(path)
+    frame = read_image(path)
     if frame is None:
         raise SystemExit(f"Görüntü okunamadı: {path}")
     faces = detect_faces(frame, cascade, **params)

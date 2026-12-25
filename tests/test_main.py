@@ -220,3 +220,17 @@ def test_open_video_writer_falls_back_to_30_fps(tmp_path):
 def test_run_stream_missing_source_exits(cascade, tmp_path):
     with pytest.raises(SystemExit):
         main.run_stream(str(tmp_path / "yok.mp4"), cascade, output=str(tmp_path / "o.mp4"))
+
+
+def test_read_image_supports_turkish_file_names(tmp_path):
+    path = tmp_path / "yüz_şğıİ.png"
+    cv2.imencode(".png", np.full((8, 6, 3), 200, np.uint8))[1].tofile(str(path))
+    assert main.read_image(str(path)).shape == (8, 6, 3)
+
+
+def test_read_image_returns_none_for_missing_or_invalid_files(tmp_path):
+    broken = tmp_path / "bozuk.png"
+    broken.write_bytes(b"resim degil")
+    empty = tmp_path / "bos.png"
+    empty.write_bytes(b"")
+    assert [main.read_image(str(p)) for p in (tmp_path / "yok.png", broken, empty)] == [None] * 3
