@@ -291,3 +291,61 @@ def test_evaluate_reports_recall_by_size(tmp_path):
     assert by_size["<48"]["recall"] == pytest.approx(1.0)
     assert by_size["48-96"]["recall"] is None
     assert by_size[">=96"]["recall"] == 0.0
+
+
+def test_average_precision_perfect_ranking_is_one():
+    from evaluate import average_precision
+
+    images = [([((0, 0, 10, 10), 0.9), ((50, 50, 10, 10), 0.1)], [(0, 0, 10, 10)])]
+    result = average_precision(images)
+    assert result["ap"] == pytest.approx(1.0)
+    assert result["n_gt"] == 1 and result["n_pred"] == 2
+    assert result["precision"] == [pytest.approx(1.0), pytest.approx(0.5)]
+
+
+def test_average_precision_penalizes_confident_false_positive():
+    from evaluate import average_precision
+
+    images = [
+        ([((50, 50, 10, 10), 0.9), ((0, 0, 10, 10), 0.8)], [(0, 0, 10, 10)]),
+        ([((0, 0, 20, 20), 0.5)], [(0, 0, 20, 20), (100, 100, 20, 20)]),
+    ]
+    # Sıra: FP(0.9), TP(0.8), TP(0.5) -> recall 0, 1/3, 2/3; precision 0, 1/2, 2/3
+    # Enterpolasyonlu precision: 2/3, 2/3, 2/3 -> AP = 2/3 * 2/3
+    result = average_precision(images)
+    assert result["recall"] == [0.0, pytest.approx(1 / 3), pytest.approx(2 / 3)]
+    assert result["ap"] == pytest.approx(4 / 9)
+
+
+def test_average_precision_matches_each_ground_truth_once_and_handles_no_labels():
+    from evaluate import average_precision
+
+    duplicate = [([((0, 0, 10, 10), 0.9), ((0, 0, 10, 10), 0.8)], [(0, 0, 10, 10)])]
+    assert average_precision(duplicate)["precision"][1] == pytest.approx(0.5)
+    assert average_precision([([((0, 0, 10, 10), 0.9)], [])])["ap"] is None
+    with pytest.raises(ValueError):
+        average_precision(duplicate, iou_threshold=0)
+
+
+class _ScoredCascade:
+    def detectMultiScale3(self, gray, scaleFactor, minNeighbors, minSize, outputRejectLevels):
+        assert outputRejectLevels is True
+        return [(10, 10, 40, 40), (70, 70, 30, 30)], [[25], [25]], [[3.5], [-0.4]]
+
+
+def test_average_precision_loaded_uses_cascade_level_weights():
+    from evaluate import average_precision_loaded
+
+    frame = np.zeros((120, 120, 3), dtype=np.uint8)
+    pytest.importorskip("cv2")
+    result = average_precision_loaded([(frame, [(10, 10, 40, 40)])], _ScoredCascade())
+    assert result["ap"] == pytest.approx(1.0)
+    assert result["n_pred"] == 2
+
+
+def test_detect_faces_scored_runs_on_real_cascade():
+    pytest.importorskip("cv2")
+    import main
+
+    cascade = main.load_cascade(os.path.join(ROOT, main.DEFAULT_CASCADE))
+    assert main.detect_faces_scored(np.zeros((120, 120, 3), dtype=np.uint8), cascade) == []

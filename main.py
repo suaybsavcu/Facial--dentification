@@ -12,7 +12,7 @@ Kullanım:
 import argparse
 import os
 import time
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 # OpenCV kütüphanesini projeye dahil ediyoruz.
 import cv2
@@ -52,6 +52,22 @@ def detect_faces(frame: np.ndarray, cascade: cv2.CascadeClassifier,
     faces = cascade.detectMultiScale(gray, scaleFactor=scale_factor,
                                      minNeighbors=min_neighbors, minSize=min_size)
     return [tuple(int(v) for v in f) for f in faces]
+
+
+def detect_faces_scored(frame: np.ndarray, cascade: cv2.CascadeClassifier,
+                        scale_factor: float = 1.3, min_neighbors: int = 5,
+                        min_size: Tuple[int, int] = (30, 30)) -> List[Tuple[Box, float]]:
+    """``detect_faces`` ile aynı kutuları, cascade'in son aşama ağırlığıyla (güven skoru) döndürür.
+
+    Haar Cascade olasılık vermez; ``detectMultiScale3(outputRejectLevels=True)`` her kutu için
+    ``levelWeights`` döndürür. Değer büyüdükçe tespit daha emindir; precision-recall eğrisi
+    ve AP hesabında sıralama için kullanılır. Döndürür: [((x, y, w, h), skor), ...].
+    """
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    faces, _levels, weights = cascade.detectMultiScale3(
+        gray, scaleFactor=scale_factor, minNeighbors=min_neighbors, minSize=min_size,
+        outputRejectLevels=True)
+    return [(tuple(int(v) for v in f), float(w)) for f, w in zip(faces, np.ravel(weights))]
 
 
 def parse_min_size(text: str) -> Tuple[int, int]:

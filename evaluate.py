@@ -9,6 +9,7 @@ Kullanım:
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --save-errors hatalar/
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --iou-levels 0.3,0.5,0.7
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --size-bins 48,96
+    python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --ap --min-neighbors 1
 
 Etiket dosyası biçimi (kutular piksel cinsinden x, y, w, h):
     [{"file": "aile.jpg", "boxes": [[34, 50, 80, 80], [200, 48, 76, 76]]}, ...]
@@ -223,6 +224,64 @@ def metrics_by_iou(pairs: Sequence[Tuple[Sequence[Box], Sequence[Box]]],
     return rows
 
 
+def average_precision(images: Sequence[Tuple[Sequence[Tuple[Box, float]], Sequence[Box]]],
+                      iou_threshold: float = 0.5) -> Dict[str, object]:
+    """Skorlu tahminlerden precision-recall eğrisi ve AP (Average Precision) hesaplar.
+
+    `images`: her görüntü için ([(kutu, skor), ...], [etiket_kutusu, ...]). Tüm tahminler skora
+    göre azalan sırada gezilir; her tahmin, kendi görüntüsünde henüz eşleşmemiş ve IoU'su en
+    yüksek etiketle (IoU >= eşik) eşleşirse TP, değilse FP olur. AP, PASCAL VOC (2010+) gibi
+    tüm noktalarda enterpolasyonlu precision ile recall eğrisinin altındaki alandır.
+    Tek bir eşikteki F1'den farklı olarak dedektörün tüm güven eşiklerindeki başarısını özetler.
+    Döndürür: {"ap", "n_gt", "n_pred", "precision": [...], "recall": [...]}; etiket yoksa ap None.
+    """
+    if not 0.0 < iou_threshold <= 1.0:
+        raise ValueError(f"IoU eşiği (0, 1] aralığında olmalı, verilen: {iou_threshold}")
+    n_gt = sum(len(gts) for _, gts in images)
+    ranked = sorted(((score, k, box) for k, (preds, _) in enumerate(images) for box, score in preds),
+                    key=lambda t: t[0], reverse=True)
+    used = [set() for _ in images]
+    tp_flags = []
+    for _, k, box in ranked:
+        gts = images[k][1]
+        best_j, best_iou = None, iou_threshold
+        for j, g in enumerate(gts):
+            if j in used[k]:
+                continue
+            score = iou(box, g)
+            if score >= best_iou:
+                best_j, best_iou = j, score
+        if best_j is not None:
+            used[k].add(best_j)
+        tp_flags.append(best_j is not None)
+    precision, recall = [], []
+    tp = 0
+    for i, hit in enumerate(tp_flags, 1):
+        tp += hit
+        precision.append(tp / i)
+        recall.append(tp / n_gt if n_gt else 0.0)
+    if n_gt == 0:
+        return {"ap": None, "n_gt": 0, "n_pred": len(ranked), "precision": precision, "recall": recall}
+    # Enterpolasyon: her noktadaki precision, sağındaki en yüksek precision olur.
+    interp = precision[:]
+    for i in range(len(interp) - 2, -1, -1):
+        interp[i] = max(interp[i], interp[i + 1])
+    ap, prev_recall = 0.0, 0.0
+    for r, p in zip(recall, interp):
+        ap += (r - prev_recall) * p
+        prev_recall = r
+    return {"ap": ap, "n_gt": n_gt, "n_pred": len(ranked), "precision": precision, "recall": recall}
+
+
+def average_precision_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_threshold: float = 0.5,
+                             **detect_params) -> Dict[str, object]:
+    """Okunmuş görüntülerde skorlu tespit (``detect_faces_scored``) yapıp AP döndürür."""
+    from main import detect_faces_scored
+
+    images = [(detect_faces_scored(frame, cascade, **detect_params), gts) for frame, gts in loaded]
+    return average_precision(images, iou_threshold)
+
+
 def face_size(box: Sequence[float]) -> float:
     """Kutunun boyutu: alanın karekökü (piksel). Dikdörtgen kutuları tek sayıya indirir."""
     return (max(0.0, box[2]) * max(0.0, box[3])) ** 0.5
@@ -320,6 +379,9 @@ def main() -> None:
     parser.add_argument("--size-bins", default="48,96", metavar="S1,S2,...",
                         help="Yüz boyutu (sqrt(w*h) piksel) grup sınırları; her grupta recall yazdırılır "
                              "(varsayılan: 48,96 -> küçük / orta / büyük)")
+    parser.add_argument("--ap", action="store_true",
+                        help="Cascade güven skorlarıyla precision-recall eğrisi ve AP@--iou hesapla "
+                             "(düşük --min-neighbors eğrinin daha çok eşiği kapsamasını sağlar)")
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
     parser.add_argument("--worst", type=int, default=0, metavar="N",
                         help="En çok FP + FN yapılan N görüntüyü listele (hata analizi)")
@@ -341,6 +403,8 @@ def main() -> None:
         parser.error(f"--size-bins: {exc}")
     if iou_levels and args.sweep:
         parser.error("--iou-levels --sweep ile birlikte kullanılamaz")
+    if args.ap and args.sweep:
+        parser.error("--ap --sweep ile birlikte kullanılamaz")
 
     from main import load_cascade
 
@@ -381,6 +445,14 @@ def main() -> None:
         print(f"{'IoU':>5} {'prec':>6} {'rec':>6} {'f1':>6}")
         for r in metrics["by_iou"]:
             print(f"{r['iou']:>5.2f} {r['precision']:>6.3f} {r['recall']:>6.3f} {r['f1']:>6.3f}")
+    if args.ap:
+        loaded, _ = load_images(load_annotations(args.annotations), args.image_dir)
+        ap = average_precision_loaded(loaded, load_cascade(args.cascade), args.iou,
+                                      scale_factor=args.scale_factor, min_neighbors=args.min_neighbors,
+                                      min_size=args.min_size)
+        metrics["ap"] = ap
+        ap_text = "n/a" if ap["ap"] is None else f"{ap['ap']:.3f}"
+        print(f"AP@{args.iou:g}: {ap_text}  ({ap['n_pred']} skorlu tespit, {ap['n_gt']} etiket)")
     print("Yüz boyutuna göre recall:")
     for r in metrics["recall_by_size"]:
         rec = "n/a" if r["recall"] is None else f"{r['recall']:.3f}"
