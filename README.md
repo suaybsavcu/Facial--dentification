@@ -14,6 +14,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 * Yüzleri bulanıklaştırarak anonimleştirme (`--blur`), kamera/video ve tek görüntüde
 * Kamera/video sonucunu pencere yerine `.mp4` dosyasına kaydetme (`--source video.mp4 --output sonuc.mp4`); kaynak FPS korunur, işlenen/yüz bulunan kare sayısı yazdırılır
 * Haar Cascade algoritması ile yüz tespiti
+* Gülümseme tespiti ve gülümseyen yüz sayımı (`--smiles`): yalnızca yüzün alt yarısında aranır, yüz başına tek kutu (sarı)
 * Etiketli görüntülerde IoU tabanlı precision / recall / F1 ve doğru tespitlerin ortalama IoU'su (kutu yerleşim kalitesi) değerlendirmesi (`evaluate.py`)
 * Birden çok IoU eşiğinde (ör. 0.3 / 0.5 / 0.7) tek geçişte metrik tablosu (`evaluate.py --iou-levels`)
 * Yüz boyutuna göre recall (küçük / orta / büyük yüz; `evaluate.py --size-bins`)
@@ -89,7 +90,11 @@ python main.py --image ornek1.png --blur --output anonim.png  # yüzleri bulanı
 python main.py --source video.mp4 --blur --output anonim.mp4  # anonimleştirilmiş videoyu kaydet (pencere açılmaz)
 python main.py --image ornek1.png --eyes --output gozler.png  # gözleri de işaretle (yeşil)
 python main.py --eyes --eye-cascade haarcascade_eye.xml       # göz modelini elle ver
+python main.py --image ornek1.png --smiles --output gulumseme.png  # gülümsemeleri işaretle (sarı) ve say
+python main.py --smiles --smile-cascade haarcascade_smile.xml     # gülümseme modelini elle ver
 ```
+
+`--smiles`, OpenCV ile gelen `haarcascade_smile.xml` modelini kullanır ve her yüzün yalnızca alt yarısında (ağız bölgesi) arar; gülümseme cascade'i küçük desenlere çok tepki verdiği için `minNeighbors=20` ve `scaleFactor=1.7` ile çalışır, yüz başına en büyük tek kutu tutulur. Ekrana / çıktıya gülümseyen yüz sayısı (`Gulumseyen: N`) yazılır, `--image` ile terminale de basılır.
 
 `--eyes`, varsayılan olarak OpenCV ile gelen `haarcascade_eye.xml` modelini kullanır (OpenCV paketiniz cascade dosyalarını içermiyorsa dosyayı [opencv/data/haarcascades](https://github.com/opencv/opencv/tree/4.x/data/haarcascades) altından indirip `--eye-cascade` ile verin) ve gözleri yalnızca her yüzün üst yarısında arar (daha az yanlış pozitif, daha hızlı); yüz başına en fazla 2 göz işaretlenir.
 
@@ -165,7 +170,7 @@ python -m pytest -q
 
 ## 🧪 Geliştirme Fikirleri
 
-* ~~Göz tespiti~~ (`--eyes`), gülümseme tespiti ekleme
+* ~~Göz tespiti~~ (`--eyes`), ~~gülümseme tespiti~~ (`--smiles`)
 * Derin öğrenme (DNN / CNN) tabanlı yüz tespiti
 * Yüz tanıma (Face Recognition)
 

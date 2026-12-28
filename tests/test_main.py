@@ -251,3 +251,29 @@ def test_broken_eye_cascade_gives_a_clear_error(tmp_path):
     broken.write_text("<bozuk", encoding="utf-8")
     with pytest.raises(RuntimeError, match="yüklenemedi"):
         main.load_eye_cascade(str(broken))
+
+
+def test_detect_smiles_searches_lower_half_and_keeps_largest():
+    frame = np.zeros((200, 200, 3), dtype=np.uint8)
+    fake = _FakeEyeCascade([(5, 6, 20, 8), (10, 10, 30, 12)])
+    smiles = main.detect_smiles(frame, [(50, 60, 80, 80)], fake)
+    assert fake.roi_shapes == [(40, 80)]  # lower half of the 80x80 face
+    # only the largest box, shifted by (50, 60 + 40)
+    assert smiles == [(60, 110, 30, 12)]
+
+
+def test_detect_smiles_returns_nothing_for_non_smiling_face():
+    frame = np.zeros((200, 200, 3), dtype=np.uint8)
+    assert main.detect_smiles(frame, [(10, 10, 80, 80)], _FakeEyeCascade([])) == []
+
+
+def test_builtin_smile_cascade_loads():
+    if not os.path.isfile(os.path.join(cv2.data.haarcascades, main.SMILE_CASCADE)):
+        pytest.skip("OpenCV paketi gülümseme cascade dosyasını içermiyor")
+    smile = main.load_smile_cascade()
+    assert main.detect_smiles(np.zeros((120, 120, 3), dtype=np.uint8), [(10, 10, 100, 100)], smile) == []
+
+
+def test_missing_smile_cascade_raises():
+    with pytest.raises(RuntimeError, match="--smile-cascade"):
+        main.load_smile_cascade("yok_boyle_gulumseme.xml")

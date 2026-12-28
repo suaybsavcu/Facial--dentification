@@ -20,6 +20,7 @@ import numpy as np
 
 DEFAULT_CASCADE = "haarcascadefrontalface.xml"
 EYE_CASCADE = "haarcascade_eye.xml"  # OpenCV ile birlikte gelir (cv2.data.haarcascades)
+SMILE_CASCADE = "haarcascade_smile.xml"  # OpenCV ile birlikte gelir (cv2.data.haarcascades)
 Box = Tuple[int, int, int, int]
 
 
@@ -118,22 +119,32 @@ def parse_min_neighbors(text: str) -> int:
     return value
 
 
+def _load_part_cascade(path: Optional[str], default_name: str, label: str, flag: str) -> cv2.CascadeClassifier:
+    """Yüz parçası (göz, gülümseme) modeli: verilen dosya, yoksa OpenCV ile gelen `default_name`."""
+    path = path or os.path.join(cv2.data.haarcascades, default_name)
+    if not os.path.isfile(path):
+        raise RuntimeError(f"{label} cascade dosyası bulunamadı: {path} ({flag} ile yol verin)")
+    try:
+        cascade = cv2.CascadeClassifier(path)
+    except (cv2.error, SystemError) as exc:  # bozuk XML bazı sürümlerde istisna fırlatır
+        raise RuntimeError(f"{label} cascade modeli yüklenemedi: {path}") from exc
+    if cascade.empty():
+        raise RuntimeError(f"{label} cascade modeli yüklenemedi: {path}")
+    return cascade
+
+
 def load_eye_cascade(path: Optional[str] = None) -> cv2.CascadeClassifier:
     """Göz modeli: verilen dosya, yoksa OpenCV ile gelen `haarcascade_eye.xml`.
 
     Bazı OpenCV paketleri (ör. 5.x pip tekerlekleri) cascade dosyalarını içermez;
     o durumda dosyayı OpenCV deposundan indirip `--eye-cascade` ile verin.
     """
-    path = path or os.path.join(cv2.data.haarcascades, EYE_CASCADE)
-    if not os.path.isfile(path):
-        raise RuntimeError(f"Göz cascade dosyası bulunamadı: {path} (--eye-cascade ile yol verin)")
-    try:
-        cascade = cv2.CascadeClassifier(path)
-    except (cv2.error, SystemError) as exc:  # bozuk XML bazı sürümlerde istisna fırlatır
-        raise RuntimeError(f"Göz cascade modeli yüklenemedi: {path}") from exc
-    if cascade.empty():
-        raise RuntimeError(f"Göz cascade modeli yüklenemedi: {path}")
-    return cascade
+    return _load_part_cascade(path, EYE_CASCADE, "Göz", "--eye-cascade")
+
+
+def load_smile_cascade(path: Optional[str] = None) -> cv2.CascadeClassifier:
+    """Gülümseme modeli: verilen dosya, yoksa OpenCV ile gelen `haarcascade_smile.xml`."""
+    return _load_part_cascade(path, SMILE_CASCADE, "Gülümseme", "--smile-cascade")
 
 
 def detect_eyes(frame: np.ndarray, faces: Sequence[Box], eye_cascade,
@@ -157,6 +168,38 @@ def detect_eyes(frame: np.ndarray, faces: Sequence[Box], eye_cascade,
         found = sorted((tuple(int(v) for v in e) for e in found), key=lambda b: b[2] * b[3], reverse=True)
         eyes.extend((ex + x0, ey + y0, ew, eh) for (ex, ey, ew, eh) in found[:max_per_face])
     return eyes
+
+
+def detect_smiles(frame: np.ndarray, faces: Sequence[Box], smile_cascade,
+                  scale_factor: float = 1.7, min_neighbors: int = 20) -> Sequence[Box]:
+    """Her yüz kutusunun alt yarısında gülümseme arar; yüz başına en büyük tek kutuyu döndürür.
+
+    Gülümseme cascade'i dişler / dudak çizgisi gibi küçük desenlere çok sık tepki verdiği
+    için göz aramasından çok daha yüksek `min_neighbors` (varsayılan 20) gerekir; aramayı
+    ağzın bulunduğu alt yarıyla sınırlamak da göz / kaş kaynaklı yanlış pozitifleri önler.
+    Dönen kutular tam görüntü koordinatındadır; listenin uzunluğu gülümseyen yüz sayısıdır.
+    """
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    height, width = gray.shape[:2]
+    smiles = []
+    for (x, y, w, h) in faces:
+        x0, y0 = max(0, x), max(0, y + h // 2)
+        x1, y1 = min(width, x + w), min(height, y + h)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        found = smile_cascade.detectMultiScale(gray[y0:y1, x0:x1], scaleFactor=scale_factor,
+                                               minNeighbors=min_neighbors)
+        if len(found):
+            sx, sy, sw, sh = max((tuple(int(v) for v in b) for b in found), key=lambda b: b[2] * b[3])
+            smiles.append((sx + x0, sy + y0, sw, sh))
+    return smiles
+
+
+def draw_smiles(frame: np.ndarray, smiles: Sequence[Box]) -> np.ndarray:
+    """Gülümsemelerin etrafına sarı dikdörtgen çizer."""
+    for (x, y, w, h) in smiles:
+        cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 255), 1)
+    return frame
 
 
 def draw_eyes(frame: np.ndarray, eyes: Sequence[Box]) -> np.ndarray:
@@ -195,16 +238,22 @@ def blur_faces(frame: np.ndarray, faces: Sequence[Box], kernel: int = 51) -> np.
 
 
 def annotate(frame: np.ndarray, faces: Sequence[Box], fps: Optional[float] = None,
-             blur: bool = False, eye_cascade=None) -> np.ndarray:
+             blur: bool = False, eye_cascade=None, smile_cascade=None) -> np.ndarray:
     """`blur=True` ise önce yüzleri bulanıklaştırır, sonra kutu ve sayacı çizer.
 
-    `eye_cascade` verilirse gözler bulanıklaştırmadan ÖNCE tespit edilip işaretlenir.
+    `eye_cascade` / `smile_cascade` verilirse gözler / gülümsemeler bulanıklaştırmadan
+    ÖNCE tespit edilip işaretlenir; gülümseme varsa sayaca gülümseyen yüz sayısı eklenir.
     """
     eyes = detect_eyes(frame, faces, eye_cascade) if eye_cascade is not None else []
+    smiles = detect_smiles(frame, faces, smile_cascade) if smile_cascade is not None else []
     if blur:
         blur_faces(frame, faces)
     draw_eyes(frame, eyes)
-    return draw_faces(frame, faces, fps)
+    draw_smiles(frame, smiles)
+    draw_faces(frame, faces, fps)
+    if smile_cascade is not None:
+        cv2.putText(frame, f"Gulumseyen: {len(smiles)}", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+    return frame
 
 
 def read_image(path: str) -> Optional[np.ndarray]:
@@ -233,13 +282,15 @@ def write_image(path: str, frame: np.ndarray) -> None:
 
 
 def run_image(path: str, cascade, output: Optional[str], blur: bool = False,
-              eye_cascade=None, **params) -> int:
+              eye_cascade=None, smile_cascade=None, **params) -> int:
     frame = read_image(path)
     if frame is None:
         raise SystemExit(f"Görüntü okunamadı: {path}")
     faces = detect_faces(frame, cascade, **params)
     print(f"{path}: {len(faces)} yüz bulundu")
-    annotate(frame, faces, blur=blur, eye_cascade=eye_cascade)
+    if smile_cascade is not None:
+        print(f"{len(detect_smiles(frame, faces, smile_cascade))} yüz gülümsüyor")
+    annotate(frame, faces, blur=blur, eye_cascade=eye_cascade, smile_cascade=smile_cascade)
     if output:
         write_image(output, frame)
         print(f"Sonuç kaydedildi: {output}")
@@ -264,7 +315,7 @@ def open_video_writer(path: str, fps: float, frame_size: Tuple[int, int]) -> cv2
 
 
 def run_stream(source: str, cascade, blur: bool = False, eye_cascade=None,
-               output: Optional[str] = None, **params) -> dict:
+               output: Optional[str] = None, smile_cascade=None, **params) -> dict:
     """Kamera/video karelerinde yüz tespiti yapar.
 
     `output` verilmezse sonuç pencerede gösterilir (Q ile çıkılır). Verilirse
@@ -300,10 +351,12 @@ def run_stream(source: str, cascade, blur: bool = False, eye_cascade=None,
                     height, width = frame.shape[:2]
                     writer = open_video_writer(output, camera.get(cv2.CAP_PROP_FPS), (width, height))
                 # Dosyaya yazılan videoda anlık işlem FPS'i anlamsız olduğundan gösterilmez.
-                writer.write(annotate(frame, faces, blur=blur, eye_cascade=eye_cascade))
+                writer.write(annotate(frame, faces, blur=blur, eye_cascade=eye_cascade,
+                                     smile_cascade=smile_cascade))
                 continue
 
-            cv2.imshow("Canli Yuz Tespiti", annotate(frame, faces, fps, blur=blur, eye_cascade=eye_cascade))
+            cv2.imshow("Canli Yuz Tespiti", annotate(frame, faces, fps, blur=blur, eye_cascade=eye_cascade,
+                                                     smile_cascade=smile_cascade))
             # Q tuşuna basılırsa çık
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
@@ -337,17 +390,23 @@ def main() -> None:
     parser.add_argument("--eyes", action="store_true", help="Yüzlerin içinde gözleri de tespit et ve işaretle")
     parser.add_argument("--eye-cascade", default=None,
                         help="Göz cascade XML dosyası (varsayılan: OpenCV ile gelen haarcascade_eye.xml)")
+    parser.add_argument("--smiles", action="store_true",
+                        help="Yüzlerin alt yarısında gülümseme tespit et, işaretle ve gülümseyen yüzleri say")
+    parser.add_argument("--smile-cascade", default=None,
+                        help="Gülümseme cascade XML dosyası (varsayılan: OpenCV ile gelen haarcascade_smile.xml)")
     args = parser.parse_args()
 
     cascade = load_cascade(args.cascade)
     eye_cascade = load_eye_cascade(args.eye_cascade) if args.eyes else None
+    smile_cascade = load_smile_cascade(args.smile_cascade) if args.smiles else None
     params = {"scale_factor": args.scale_factor, "min_neighbors": args.min_neighbors,
               "min_size": args.min_size}
     if args.image:
-        run_image(args.image, cascade, args.output, blur=args.blur, eye_cascade=eye_cascade, **params)
+        run_image(args.image, cascade, args.output, blur=args.blur, eye_cascade=eye_cascade,
+                  smile_cascade=smile_cascade, **params)
     else:
         run_stream(args.source, cascade, blur=args.blur, eye_cascade=eye_cascade,
-                   output=args.output, **params)
+                   output=args.output, smile_cascade=smile_cascade, **params)
 
 
 if __name__ == "__main__":
