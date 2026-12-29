@@ -148,6 +148,8 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     TP/FP/FN listesi `per_image` anahtarında döner (hata analizi için).
     `errors_dir` (``names`` ile birlikte) verilirse FP ya da FN içeren her görüntü,
     kutuları renklendirilmiş olarak bu klasöre aynı adla kaydedilir (bkz. ``draw_errors``).
+    `fppi`: görüntü başına ortalama yanlış pozitif (FP / görüntü). Yüz tespitinde precision'dan
+    daha okunur: 0.2 ise her 5 görüntüde bir sahte kutu çiziliyor demektir (görüntü yoksa None).
     `ms_per_image`: yalnızca ``detect_faces`` çağrısının görüntü başına ortalama süresi
     (ms; okuma ve çizim hariç). Parametre seçiminde hız / doğruluk dengesini görmek içindir.
     `iou_levels` verilirse aynı tespitler bu IoU eşiklerinde de puanlanır ve sonuçlar
@@ -193,6 +195,7 @@ def evaluate_loaded(loaded: List[Tuple[object, List[Box]]], cascade, iou_thresho
     result = summarize(len(ious), fp, fn)
     result["mean_iou"] = sum(ious) / len(ious) if ious else None
     result["images"] = len(loaded)
+    result["fppi"] = fp / len(loaded) if loaded else None
     result["ms_per_image"] = 1000.0 * detect_seconds / len(loaded) if loaded else None
     result["recall_by_size"] = recall_by_size(sized_faces, size_bins)
     if iou_levels:
@@ -414,11 +417,12 @@ def main() -> None:
             _parse_list(args.sweep_scale, float), _parse_list(args.sweep_neighbors, int), args.iou,
             min_size=args.min_size,
         )
-        print(f"{'scale':>6} {'neigh':>6} {'prec':>6} {'rec':>6} {'f1':>6} {'ms/img':>7}")
+        print(f"{'scale':>6} {'neigh':>6} {'prec':>6} {'rec':>6} {'f1':>6} {'fppi':>6} {'ms/img':>7}")
         for r in results:
-            ms = r["ms_per_image"]
+            ms, fppi = r["ms_per_image"], r["fppi"]
             print(f"{r['scale_factor']:>6.2f} {r['min_neighbors']:>6d} "
                   f"{r['precision']:>6.3f} {r['recall']:>6.3f} {r['f1']:>6.3f} "
+                  f"{'n/a' if fppi is None else f'{fppi:.2f}':>6} "
                   f"{'n/a' if ms is None else f'{ms:.1f}':>7}")
         best = results[0]
         print(f"En iyi: --scale-factor {best['scale_factor']} --min-neighbors {best['min_neighbors']} (F1={best['f1']:.3f})")
@@ -435,6 +439,8 @@ def main() -> None:
     )
     print(f"Görüntü: {metrics['images']}  TP: {metrics['tp']}  FP: {metrics['fp']}  FN: {metrics['fn']}")
     print(f"Precision: {metrics['precision']:.3f}  Recall: {metrics['recall']:.3f}  F1: {metrics['f1']:.3f}")
+    fppi = metrics["fppi"]
+    print(f"Görüntü başına yanlış pozitif (FPPI): {'n/a' if fppi is None else f'{fppi:.3f}'}")
     mean_iou = metrics["mean_iou"]
     print(f"TP eşleşmelerinin ortalama IoU'su: {'n/a' if mean_iou is None else f'{mean_iou:.3f}'}")
     ms = metrics["ms_per_image"]

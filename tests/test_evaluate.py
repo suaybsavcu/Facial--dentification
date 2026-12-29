@@ -349,3 +349,19 @@ def test_detect_faces_scored_runs_on_real_cascade():
 
     cascade = main.load_cascade(os.path.join(ROOT, main.DEFAULT_CASCADE))
     assert main.detect_faces_scored(np.zeros((120, 120, 3), dtype=np.uint8), cascade) == []
+
+
+def test_evaluate_loaded_reports_false_positives_per_image():
+    pytest.importorskip("cv2")
+    from evaluate import evaluate_loaded
+
+    class _TwoBoxCascade(_FakeCascade):
+        def detectMultiScale(self, gray, scaleFactor, minNeighbors, minSize):
+            return [(10, 10, 40, 40), (70, 70, 40, 40)]  # one TP, one FP per labeled image
+
+    frame = np.zeros((120, 120, 3), dtype=np.uint8)
+    loaded = [(frame, [(10, 10, 40, 40)]), (frame, [(10, 10, 40, 40)]), (frame, [])]
+    result = evaluate_loaded(loaded, _TwoBoxCascade())
+    assert result["fp"] == 4
+    assert result["fppi"] == pytest.approx(4 / 3)
+    assert evaluate_loaded([], _FakeCascade())["fppi"] is None
