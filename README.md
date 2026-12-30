@@ -9,7 +9,7 @@ Proje; bilgisayarlı görü (Computer Vision) alanına giriş yapmak isteyenler 
 ## 🚀 Özellikler
 
 * Gerçek zamanlı kamera görüntüsü veya video dosyası (`--source`)
-* Tek görüntü üzerinde tespit ve sonucu dosyaya kaydetme (`--image`, `--output`)
+* Tek görüntü üzerinde tespit ve sonucu dosyaya kaydetme (`--image`, `--output`); kutuları `evaluate.py` etiket biçiminde JSON'a yazma (`--boxes-json`, elle düzeltilip etiket seti başlangıcı olarak kullanılabilir; `--output` yoksa pencere açılmaz)
 * Ekranda yüz sayısı ve FPS gösterimi
 * Yüzleri bulanıklaştırarak anonimleştirme (`--blur`), kamera/video ve tek görüntüde
 * Kamera/video sonucunu pencere yerine `.mp4` dosyasına kaydetme (`--source video.mp4 --output sonuc.mp4`); kaynak FPS korunur, işlenen/yüz bulunan kare sayısı yazdırılır
@@ -92,6 +92,7 @@ python main.py --source video.mp4 --blur --output anonim.mp4  # anonimleştirilm
 python main.py --image ornek1.png --eyes --output gozler.png  # gözleri de işaretle (yeşil)
 python main.py --eyes --eye-cascade haarcascade_eye.xml       # göz modelini elle ver
 python main.py --image ornek1.png --smiles --output gulumseme.png  # gülümsemeleri işaretle (sarı) ve say
+python main.py --image ornek1.png --boxes-json ornek1.json  # yüz kutularını evaluate.py etiket biçiminde kaydet
 python main.py --smiles --smile-cascade haarcascade_smile.xml     # gülümseme modelini elle ver
 ```
 

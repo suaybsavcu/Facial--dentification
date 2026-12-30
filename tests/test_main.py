@@ -277,3 +277,22 @@ def test_builtin_smile_cascade_loads():
 def test_missing_smile_cascade_raises():
     with pytest.raises(RuntimeError, match="--smile-cascade"):
         main.load_smile_cascade("yok_boyle_gulumseme.xml")
+
+
+def test_run_image_boxes_json_matches_evaluate_format(cascade, tmp_path, monkeypatch):
+    from evaluate import load_annotations
+
+    # --output olmadan pencere açılmamalı (headless etiketleme)
+    monkeypatch.setattr(main.cv2, "imshow", lambda *a: pytest.fail("pencere açılmamalı"))
+    out = tmp_path / "etiket" / "ornek1.json"
+    n = main.run_image(os.path.join(ROOT, "ornek1.png"), cascade, None, boxes_json=str(out))
+    items = load_annotations(str(out))
+    assert items[0]["file"] == "ornek1.png"
+    assert len(items[0]["boxes"]) == n >= 1
+    assert all(isinstance(v, int) for box in items[0]["boxes"] for v in box)
+
+
+def test_write_boxes_json_handles_no_faces(tmp_path):
+    out = tmp_path / "bos.json"
+    main.write_boxes_json(str(out), "klasor/bos.jpg", [])
+    assert out.read_text(encoding="utf-8").count('"boxes": []') == 1

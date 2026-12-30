@@ -8,8 +8,10 @@ Kullanım:
     python main.py --source video.mp4 --blur --output anonim.mp4  # anonim videoyu kaydet
     python main.py --eyes                   # yüzlerin içinde gözleri de işaretle
     python main.py --min-size 60            # 60x60 pikselden küçük tespitleri at
+    python main.py --image aile.jpg --boxes-json aile.json  # kutuları evaluate.py etiket biçiminde yaz
 """
 import argparse
+import json
 import os
 import time
 from typing import List, Optional, Sequence, Tuple
@@ -281,20 +283,43 @@ def write_image(path: str, frame: np.ndarray) -> None:
         raise SystemExit(f"Görüntü kaydedilemedi: {path}")
 
 
+def write_boxes_json(path: str, image_path: str, faces: Sequence[Box]) -> None:
+    """Tespit edilen yüzleri ``evaluate.py`` etiket biçiminde JSON'a yazar.
+
+    Biçim: ``[{"file": "<görüntü adı>", "boxes": [[x, y, w, h], ...]}]``. Bu dosya elle
+    düzeltilip etiket seti başlangıcı olarak kullanılabilir (tamamen sıfırdan kutu çizmek yerine).
+    Klasör yoksa oluşturulur.
+    """
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    item = {"file": os.path.basename(image_path), "boxes": [[int(v) for v in box] for box in faces]}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump([item], f, indent=2, ensure_ascii=False)
+
+
 def run_image(path: str, cascade, output: Optional[str], blur: bool = False,
-              eye_cascade=None, smile_cascade=None, **params) -> int:
+              eye_cascade=None, smile_cascade=None, boxes_json: Optional[str] = None, **params) -> int:
+    """Tek görüntüde yüz tespiti yapar ve bulunan yüz sayısını döndürür.
+
+    ``output`` verilirse işaretli görüntü kaydedilir; ``boxes_json`` verilirse kutular JSON'a
+    yazılır. İkisi de yoksa sonuç pencerede gösterilir.
+    """
     frame = read_image(path)
     if frame is None:
         raise SystemExit(f"Görüntü okunamadı: {path}")
     faces = detect_faces(frame, cascade, **params)
     print(f"{path}: {len(faces)} yüz bulundu")
+    if boxes_json:
+        write_boxes_json(boxes_json, path, faces)
+        print(f"Kutular kaydedildi: {boxes_json}")
     if smile_cascade is not None:
         print(f"{len(detect_smiles(frame, faces, smile_cascade))} yüz gülümsüyor")
     annotate(frame, faces, blur=blur, eye_cascade=eye_cascade, smile_cascade=smile_cascade)
     if output:
         write_image(output, frame)
         print(f"Sonuç kaydedildi: {output}")
-    else:
+    elif not boxes_json:
         cv2.imshow("Yuz Tespiti", frame)
         cv2.waitKey(0)
         cv2.destroyAllWindows()
@@ -379,6 +404,8 @@ def main() -> None:
     parser.add_argument("--image", help="Kamera yerine tek bir görüntüde tespit yap")
     parser.add_argument("--output", help="Sonucu pencere yerine bu dosyaya kaydet: --image ile görüntü, "
                              "kamera/video ile .mp4 video")
+    parser.add_argument("--boxes-json", default=None, metavar="DOSYA.json",
+                        help="--image ile: yüz kutularını evaluate.py etiket biçiminde JSON'a yaz")
     parser.add_argument("--cascade", default=DEFAULT_CASCADE, help="Haar Cascade XML dosyası")
     parser.add_argument("--scale-factor", type=parse_scale_factor, default=1.3,
                         help="Her ölçek adımındaki küçültme oranı, > 1.0 (varsayılan: 1.3)")
@@ -395,6 +422,8 @@ def main() -> None:
     parser.add_argument("--smile-cascade", default=None,
                         help="Gülümseme cascade XML dosyası (varsayılan: OpenCV ile gelen haarcascade_smile.xml)")
     args = parser.parse_args()
+    if args.boxes_json and not args.image:
+        parser.error("--boxes-json yalnızca --image ile kullanılabilir")
 
     cascade = load_cascade(args.cascade)
     eye_cascade = load_eye_cascade(args.eye_cascade) if args.eyes else None
@@ -403,7 +432,7 @@ def main() -> None:
               "min_size": args.min_size}
     if args.image:
         run_image(args.image, cascade, args.output, blur=args.blur, eye_cascade=eye_cascade,
-                  smile_cascade=smile_cascade, **params)
+                  smile_cascade=smile_cascade, boxes_json=args.boxes_json, **params)
     else:
         run_stream(args.source, cascade, blur=args.blur, eye_cascade=eye_cascade,
                    output=args.output, smile_cascade=smile_cascade, **params)
