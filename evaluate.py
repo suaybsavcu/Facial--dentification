@@ -10,6 +10,7 @@ Kullanım:
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --iou-levels 0.3,0.5,0.7
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --size-bins 48,96
     python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --ap --min-neighbors 1
+    python evaluate.py --annotations etiketler.json --image-dir goruntuler/ --bootstrap 1000
 
 Etiket dosyası biçimi (kutular piksel cinsinden x, y, w, h):
     [{"file": "aile.jpg", "boxes": [[34, 50, 80, 80], [200, 48, 76, 76]]}, ...]
@@ -319,6 +320,38 @@ def worst_images(per_image: List[dict], n: int) -> List[dict]:
     return sorted(with_errors, key=lambda r: (r["fp"] + r["fn"], r["fn"]), reverse=True)[:n]
 
 
+def bootstrap_metrics(per_image: Sequence[dict], n_resamples: int = 1000, seed: int = 0,
+                      confidence: float = 0.95) -> Optional[Dict[str, Dict[str, float]]]:
+    """Görüntüleri yerine koyarak yeniden örnekleyip precision / recall / F1 için güven aralığı verir.
+
+    `per_image` ``evaluate_loaded``'ın görüntü bazlı TP/FP/FN listesidir. Her tekrarda aynı
+    sayıda görüntü rastgele (tekrarlı) seçilir ve metrikler seçilen görüntülerin toplam
+    TP/FP/FN'inden yeniden hesaplanır; yüzler değil görüntüler örneklenir, çünkü aynı
+    görüntüdeki yüzler bağımsız değildir. Döndürür: ``{"precision": {"low", "high"}, ...}``
+    (yüzdelik yöntemi). Görüntü yoksa None.
+    """
+    import numpy as np
+
+    if n_resamples <= 0:
+        raise ValueError(f"n_resamples pozitif olmalı, verilen: {n_resamples}")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence (0, 1) aralığında olmalı, verilen: {confidence}")
+    if not per_image:
+        return None
+    counts = np.array([[r["tp"], r["fp"], r["fn"]] for r in per_image], dtype=float)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(counts), size=(n_resamples, len(counts)))
+    totals = counts[idx].sum(axis=1)  # (n_resamples, 3)
+    tp, fp, fn = totals[:, 0], totals[:, 1], totals[:, 2]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        precision = np.where(tp + fp > 0, tp / (tp + fp), 0.0)
+        recall = np.where(tp + fn > 0, tp / (tp + fn), 0.0)
+        f1 = np.where(precision + recall > 0, 2 * precision * recall / (precision + recall), 0.0)
+    alpha = (1.0 - confidence) / 2
+    return {name: {"low": float(np.quantile(v, alpha)), "high": float(np.quantile(v, 1 - alpha))}
+            for name, v in [("precision", precision), ("recall", recall), ("f1", f1)]}
+
+
 def evaluate(annotations: List[dict], image_dir: str, cascade, iou_threshold: float = 0.5,
              errors_dir: Optional[str] = None, iou_levels: Optional[Sequence[float]] = None,
              size_bins: Sequence[float] = DEFAULT_SIZE_BINS, **detect_params) -> Dict[str, float]:
@@ -385,6 +418,9 @@ def main() -> None:
     parser.add_argument("--ap", action="store_true",
                         help="Cascade güven skorlarıyla precision-recall eğrisi ve AP@--iou hesapla "
                              "(düşük --min-neighbors eğrinin daha çok eşiği kapsamasını sağlar)")
+    parser.add_argument("--bootstrap", type=int, default=0, metavar="N",
+                        help="Görüntüleri N kez yeniden örnekleyip precision / recall / F1 için "
+                             "%%95 güven aralığı yazdır (küçük etiket setlerinde sonucun oynaklığı)")
     parser.add_argument("--output-json", help="Metrikleri JSON olarak kaydet")
     parser.add_argument("--worst", type=int, default=0, metavar="N",
                         help="En çok FP + FN yapılan N görüntüyü listele (hata analizi)")
@@ -408,6 +444,10 @@ def main() -> None:
         parser.error("--iou-levels --sweep ile birlikte kullanılamaz")
     if args.ap and args.sweep:
         parser.error("--ap --sweep ile birlikte kullanılamaz")
+    if args.bootstrap < 0:
+        parser.error("--bootstrap negatif olamaz")
+    if args.bootstrap and args.sweep:
+        parser.error("--bootstrap --sweep ile birlikte kullanılamaz")
 
     from main import load_cascade
 
@@ -439,6 +479,12 @@ def main() -> None:
     )
     print(f"Görüntü: {metrics['images']}  TP: {metrics['tp']}  FP: {metrics['fp']}  FN: {metrics['fn']}")
     print(f"Precision: {metrics['precision']:.3f}  Recall: {metrics['recall']:.3f}  F1: {metrics['f1']:.3f}")
+    if args.bootstrap:
+        ci = bootstrap_metrics(metrics["per_image"], args.bootstrap)
+        metrics["bootstrap"] = None if ci is None else dict(ci, n_resamples=args.bootstrap, confidence=0.95)
+        if ci is not None:
+            print(f"%95 güven aralığı ({args.bootstrap} bootstrap, görüntü bazlı): "
+                  + "  ".join(f"{k}=[{v['low']:.3f}, {v['high']:.3f}]" for k, v in ci.items()))
     fppi = metrics["fppi"]
     print(f"Görüntü başına yanlış pozitif (FPPI): {'n/a' if fppi is None else f'{fppi:.3f}'}")
     mean_iou = metrics["mean_iou"]

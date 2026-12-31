@@ -10,6 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from evaluate import (  # noqa: E402
+    bootstrap_metrics,
     COLOR_FN, COLOR_FP, COLOR_TP, draw_errors, evaluate, iou, load_annotations, match_boxes,
     match_pairs, summarize, worst_images,
 )
@@ -365,3 +366,29 @@ def test_evaluate_loaded_reports_false_positives_per_image():
     assert result["fp"] == 4
     assert result["fppi"] == pytest.approx(4 / 3)
     assert evaluate_loaded([], _FakeCascade())["fppi"] is None
+
+
+def test_bootstrap_metrics_brackets_point_estimate_and_is_reproducible():
+    per_image = [{"tp": 2, "fp": 0, "fn": 0}, {"tp": 1, "fp": 1, "fn": 1},
+                 {"tp": 0, "fp": 0, "fn": 2}, {"tp": 3, "fp": 1, "fn": 0}]
+    ci = bootstrap_metrics(per_image, n_resamples=500, seed=1)
+    assert set(ci) == {"precision", "recall", "f1"}
+    # point estimates: P = 6/8, R = 6/9
+    assert ci["precision"]["low"] <= 6 / 8 <= ci["precision"]["high"]
+    assert ci["recall"]["low"] <= 6 / 9 <= ci["recall"]["high"]
+    for v in ci.values():
+        assert 0.0 <= v["low"] <= v["high"] <= 1.0
+    assert bootstrap_metrics(per_image, n_resamples=500, seed=1) == ci
+
+
+def test_bootstrap_metrics_is_tight_when_every_image_is_perfect():
+    ci = bootstrap_metrics([{"tp": 1, "fp": 0, "fn": 0}] * 5, n_resamples=50)
+    assert ci["f1"] == {"low": 1.0, "high": 1.0}
+
+
+def test_bootstrap_metrics_edge_cases():
+    assert bootstrap_metrics([], n_resamples=10) is None
+    with pytest.raises(ValueError):
+        bootstrap_metrics([{"tp": 1, "fp": 0, "fn": 0}], n_resamples=0)
+    with pytest.raises(ValueError):
+        bootstrap_metrics([{"tp": 1, "fp": 0, "fn": 0}], confidence=1.0)
