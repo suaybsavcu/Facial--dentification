@@ -9,6 +9,7 @@ Kullanım:
     python main.py --eyes                   # yüzlerin içinde gözleri de işaretle
     python main.py --min-size 60            # 60x60 pikselden küçük tespitleri at
     python main.py --image aile.jpg --boxes-json aile.json  # kutuları evaluate.py etiket biçiminde yaz
+    python main.py --equalize clahe         # loş / düşük kontrastlı görüntüde CLAHE ile ön işleme
 """
 import argparse
 import json
@@ -24,6 +25,25 @@ DEFAULT_CASCADE = "haarcascadefrontalface.xml"
 EYE_CASCADE = "haarcascade_eye.xml"  # OpenCV ile birlikte gelir (cv2.data.haarcascades)
 SMILE_CASCADE = "haarcascade_smile.xml"  # OpenCV ile birlikte gelir (cv2.data.haarcascades)
 Box = Tuple[int, int, int, int]
+EQUALIZE_MODES = ("none", "hist", "clahe")
+
+
+def to_gray(frame: np.ndarray, equalize: str = "none") -> np.ndarray:
+    """BGR görüntüyü cascade için griye çevirir, istenirse kontrastı dengeler.
+
+    ``equalize``: ``"none"`` (dokunma), ``"hist"`` (global histogram eşitleme,
+    ``cv2.equalizeHist``) ya da ``"clahe"`` (8x8 karolarda kontrast sınırlı uyarlamalı
+    eşitleme, clipLimit=2.0). Loş ya da arkadan aydınlatmalı karelerde yüz dokusu
+    belirginleşir; hangisinin işe yaradığı ``evaluate.py --equalize`` ile ölçülmelidir.
+    """
+    if equalize not in EQUALIZE_MODES:
+        raise ValueError(f"equalize {EQUALIZE_MODES} içinden biri olmalı, verilen: {equalize!r}")
+    gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    if equalize == "hist":
+        return cv2.equalizeHist(gray)
+    if equalize == "clahe":
+        return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+    return gray
 
 
 def load_cascade(path: str = DEFAULT_CASCADE) -> cv2.CascadeClassifier:
@@ -48,10 +68,10 @@ def load_cascade(path: str = DEFAULT_CASCADE) -> cv2.CascadeClassifier:
 
 def detect_faces(frame: np.ndarray, cascade: cv2.CascadeClassifier,
                  scale_factor: float = 1.3, min_neighbors: int = 5,
-                 min_size: Tuple[int, int] = (30, 30)) -> Sequence[Box]:
-    """BGR görüntüdeki yüzleri (x, y, w, h) kutuları olarak döndürür."""
+                 min_size: Tuple[int, int] = (30, 30), equalize: str = "none") -> Sequence[Box]:
+    """BGR görüntüdeki yüzleri (x, y, w, h) kutuları olarak döndürür (ön işleme: ``to_gray``)."""
     # Haar Cascade gri görüntü üzerinde çalışır.
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    gray = to_gray(frame, equalize)
     faces = cascade.detectMultiScale(gray, scaleFactor=scale_factor,
                                      minNeighbors=min_neighbors, minSize=min_size)
     return [tuple(int(v) for v in f) for f in faces]
@@ -59,14 +79,15 @@ def detect_faces(frame: np.ndarray, cascade: cv2.CascadeClassifier,
 
 def detect_faces_scored(frame: np.ndarray, cascade: cv2.CascadeClassifier,
                         scale_factor: float = 1.3, min_neighbors: int = 5,
-                        min_size: Tuple[int, int] = (30, 30)) -> List[Tuple[Box, float]]:
+                        min_size: Tuple[int, int] = (30, 30),
+                        equalize: str = "none") -> List[Tuple[Box, float]]:
     """``detect_faces`` ile aynı kutuları, cascade'in son aşama ağırlığıyla (güven skoru) döndürür.
 
     Haar Cascade olasılık vermez; ``detectMultiScale3(outputRejectLevels=True)`` her kutu için
     ``levelWeights`` döndürür. Değer büyüdükçe tespit daha emindir; precision-recall eğrisi
     ve AP hesabında sıralama için kullanılır. Döndürür: [((x, y, w, h), skor), ...].
     """
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    gray = to_gray(frame, equalize)
     faces, _levels, weights = cascade.detectMultiScale3(
         gray, scaleFactor=scale_factor, minNeighbors=min_neighbors, minSize=min_size,
         outputRejectLevels=True)
@@ -413,6 +434,9 @@ def main() -> None:
                         help="Bir tespitin tutulması için gereken komşu sayısı, >= 0 (varsayılan: 5)")
     parser.add_argument("--min-size", type=parse_min_size, default=(30, 30), metavar="N|GxY",
                         help="Bundan küçük tespitleri at, ör. 60 ya da 60x80 piksel (varsayılan: 30)")
+    parser.add_argument("--equalize", choices=EQUALIZE_MODES, default="none",
+                        help="Tespitten önce gri görüntüde kontrast dengeleme: hist (global) ya da "
+                             "clahe (uyarlamalı, loş ışıkta); varsayılan: none")
     parser.add_argument("--blur", action="store_true", help="Bulunan yüzleri bulanıklaştır (anonimleştirme)")
     parser.add_argument("--eyes", action="store_true", help="Yüzlerin içinde gözleri de tespit et ve işaretle")
     parser.add_argument("--eye-cascade", default=None,
@@ -429,7 +453,7 @@ def main() -> None:
     eye_cascade = load_eye_cascade(args.eye_cascade) if args.eyes else None
     smile_cascade = load_smile_cascade(args.smile_cascade) if args.smiles else None
     params = {"scale_factor": args.scale_factor, "min_neighbors": args.min_neighbors,
-              "min_size": args.min_size}
+              "min_size": args.min_size, "equalize": args.equalize}
     if args.image:
         run_image(args.image, cascade, args.output, blur=args.blur, eye_cascade=eye_cascade,
                   smile_cascade=smile_cascade, boxes_json=args.boxes_json, **params)

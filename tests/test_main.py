@@ -296,3 +296,32 @@ def test_write_boxes_json_handles_no_faces(tmp_path):
     out = tmp_path / "bos.json"
     main.write_boxes_json(str(out), "klasor/bos.jpg", [])
     assert out.read_text(encoding="utf-8").count('"boxes": []') == 1
+
+
+def test_to_gray_equalize_modes_stretch_low_contrast():
+    # Loş, düşük kontrastlı görüntü: değerler 100-119 arasında.
+    rng = np.random.default_rng(0)
+    dim = rng.integers(100, 120, size=(64, 64, 3), dtype=np.uint8)
+    plain = main.to_gray(dim)
+    assert plain.shape == (64, 64) and plain.dtype == np.uint8
+    assert np.array_equal(plain, cv2.cvtColor(dim, cv2.COLOR_BGR2GRAY))
+    for mode in ("hist", "clahe"):
+        out = main.to_gray(dim, mode)
+        assert out.shape == plain.shape and out.dtype == np.uint8
+        assert int(out.max()) - int(out.min()) > int(plain.max()) - int(plain.min())
+
+
+def test_to_gray_accepts_gray_input_and_rejects_unknown_mode():
+    gray = np.full((10, 10), 50, dtype=np.uint8)
+    assert np.array_equal(main.to_gray(gray), gray)
+    with pytest.raises(ValueError):
+        main.to_gray(gray, "gamma")
+
+
+def test_detect_faces_with_equalize_runs_on_sample(cascade):
+    img = cv2.imread(os.path.join(ROOT, "ornek1.png"))
+    h, w = img.shape[:2]
+    for mode in main.EQUALIZE_MODES:
+        for x, y, fw, fh in main.detect_faces(img, cascade, equalize=mode):
+            assert 0 <= x and 0 <= y and x + fw <= w and y + fh <= h
+    assert main.detect_faces_scored(np.zeros((120, 120, 3), dtype=np.uint8), cascade, equalize="clahe") == []
